@@ -8,8 +8,8 @@ Status: plan, 2026-12-14. Decisions here were settled in discussion; the
 `cvm-ledger` runs a Copland protocol on the CVM, publishes the signed evidence
 bundle to an immudb ledger, and judges bundles against a blessed reference. It
 is the client that HAMR hooks, CI and administrators call. It is carved out of
-pybb's ledger path; pybb will depend on it and keep its blackboard, repair
-ladders, goldens directories and demos.
+pybb's ledger path and stands alone; pybb keeps its own ledger layer with its
+blackboard, repair ladders, goldens directories and demos (section 7).
 
 It does not resolve artifact descriptions to measurement targets, parse HAMR
 reports, or know about `artifacts.yaml`. That is offline tooling, built
