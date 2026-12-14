@@ -145,18 +145,17 @@ The two blackboard couplings (`provision.py` imports `Blackboard`;
 `tools.py` imports `provision.carry_goldens`) do not need breaking: neither
 module moves. They were only a problem while provisioning was in scope.
 
-## 7. pybb migration (minimal)
+## 7. pybb: no switch (decided 2026-12-14)
 
-pybb adds `cvm-ledger` as a dependency and replaces its imports of the moved
-modules with `cvm_ledger.*`. `provision.py`, `tools.py`, `baseline.py`,
-`readiness.py`, `knowledge_sources.py` and the examples keep working against
-the same functions under new names. pybb's `golden_b64` provisioning keeps
-working for its own ladders because `ProtocolDir` still loads whatever
-`asp_args.json` holds; cvm-ledger's `appraise` simply overrides those with
-the reference's slots. The `ledger_repo` examples (`ledger_push`,
-`ledger_restore`, `ledger_reconcile`) stay in pybb against `cvm_ledger.ledger`.
-pybb tests that cover moved code move with it; the `ledger` pytest marker
-and the ephemeral-immudb fixture in `conftest.py` move too.
+pybb keeps its own ledger layer. The carve-out dropped on purpose what
+pybb's layer is built on: the `provision` bundle role, bundle shapes and
+the combined run, the prov policy wrapper, golden checks, provenance
+verification, reproduction, snapshots and the mirror repo. Replacing pybb's
+imports would mean removing those features from about sixty files, ten
+test files and eleven examples, and re-recording every fixture. That is a
+research-tool refactor, not a dependency change, and it is not what
+cvm-ledger is for. The two tools share one immudb only once their schemas
+are reconciled; until then each has its own database.
 
 ## 8. Build order
 
@@ -170,10 +169,9 @@ and the ephemeral-immudb fixture in `conftest.py` move too.
 3. **`appraise <bid>`, `attest`, `provision`.** Golden injection from the
    reference for all targets; verified summarizer; verdict printing (interim
    format). Exit: smoke flow of section 9 passes with exit codes 0 and 1.
-4. **pybb switch.** Dependency, import rewrites, fixture re-recording, tests
-   green. Exit: `demo_rocq.sh --fast` and the ledger examples run.
 
-Steps 1 through 3 land in this repo; step 4 is a pybb branch.
+Steps 1 through 3 landed 2026-12-14. The pybb switch planned as step 4 was
+dropped (section 7).
 
 ## 9. Smoke test
 

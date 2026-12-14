@@ -6,9 +6,10 @@ lifecycle-attestation client for HAMR projects, carved out of pybb.
 
 Design and build plan: [docs/design.md](docs/design.md).
 
-Status: steps 1 to 3 of the build order landed. Every verb works against
-the real CVM (`feature/copland-provenance`), the `ledger-asps` asp-libs
-binaries and the verified summarizer of copland-evidence-tools.
+Status: the build order is complete. Every verb works against the real CVM
+(`feature/copland-provenance`), the `ledger-asps` asp-libs binaries and the
+verified summarizer of copland-evidence-tools. cvm-ledger is standalone:
+pybb keeps its own ledger layer (design doc, section 7).
 
 ```bash
 cvm-ledger measure   <protocol-dir> [--no-publish [-o <bundle-dir>]]
