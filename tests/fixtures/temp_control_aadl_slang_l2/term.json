@@ -1,0 +1,544 @@
+{
+  "TERM_CONSTRUCTOR": "lseq",
+  "TERM_BODY": [
+    {
+      "TERM_CONSTRUCTOR": "lseq",
+      "TERM_BODY": [
+        {
+          "TERM_CONSTRUCTOR": "bseq",
+          "TERM_BODY": [
+            "both_paths",
+            {
+              "TERM_CONSTRUCTOR": "bseq",
+              "TERM_BODY": [
+                "both_paths",
+                {
+                  "TERM_CONSTRUCTOR": "bseq",
+                  "TERM_BODY": [
+                    "both_paths",
+                    {
+                      "TERM_CONSTRUCTOR": "bseq",
+                      "TERM_BODY": [
+                        "both_paths",
+                        {
+                          "TERM_CONSTRUCTOR": "bseq",
+                          "TERM_BODY": [
+                            "both_paths",
+                            {
+                              "TERM_CONSTRUCTOR": "bseq",
+                              "TERM_BODY": [
+                                "both_paths",
+                                {
+                                  "TERM_CONSTRUCTOR": "bseq",
+                                  "TERM_BODY": [
+                                    "both_paths",
+                                    {
+                                      "TERM_CONSTRUCTOR": "bseq",
+                                      "TERM_BODY": [
+                                        "both_paths",
+                                        {
+                                          "TERM_CONSTRUCTOR": "bseq",
+                                          "TERM_BODY": [
+                                            "both_paths",
+                                            {
+                                              "TERM_CONSTRUCTOR": "bseq",
+                                              "TERM_BODY": [
+                                                "both_paths",
+                                                {
+                                                  "TERM_CONSTRUCTOR": "bseq",
+                                                  "TERM_BODY": [
+                                                    "both_paths",
+                                                    {
+                                                      "TERM_CONSTRUCTOR": "bseq",
+                                                      "TERM_BODY": [
+                                                        "both_paths",
+                                                        {
+                                                          "TERM_CONSTRUCTOR": "bseq",
+                                                          "TERM_BODY": [
+                                                            "both_paths",
+                                                            {
+                                                              "TERM_CONSTRUCTOR": "bseq",
+                                                              "TERM_BODY": [
+                                                                "both_paths",
+                                                                {
+                                                                  "TERM_CONSTRUCTOR": "bseq",
+                                                                  "TERM_BODY": [
+                                                                    "both_paths",
+                                                                    {
+                                                                      "TERM_CONSTRUCTOR": "bseq",
+                                                                      "TERM_BODY": [
+                                                                        "both_paths",
+                                                                        {
+                                                                          "TERM_CONSTRUCTOR": "bseq",
+                                                                          "TERM_BODY": [
+                                                                            "both_paths",
+                                                                            {
+                                                                              "TERM_CONSTRUCTOR": "bseq",
+                                                                              "TERM_BODY": [
+                                                                                "both_paths",
+                                                                                {
+                                                                                  "TERM_CONSTRUCTOR": "bseq",
+                                                                                  "TERM_BODY": [
+                                                                                    "both_paths",
+                                                                                    {
+                                                                                      "TERM_CONSTRUCTOR": "bseq",
+                                                                                      "TERM_BODY": [
+                                                                                        "both_paths",
+                                                                                        {
+                                                                                          "TERM_CONSTRUCTOR": "bseq",
+                                                                                          "TERM_BODY": [
+                                                                                            "both_paths",
+                                                                                            {
+                                                                                              "TERM_CONSTRUCTOR": "bseq",
+                                                                                              "TERM_BODY": [
+                                                                                                "both_paths",
+                                                                                                {
+                                                                                                  "TERM_CONSTRUCTOR": "bseq",
+                                                                                                  "TERM_BODY": [
+                                                                                                    "both_paths",
+                                                                                                    {
+                                                                                                      "TERM_CONSTRUCTOR": "bseq",
+                                                                                                      "TERM_BODY": [
+                                                                                                        "both_paths",
+                                                                                                        {
+                                                                                                          "TERM_CONSTRUCTOR": "bseq",
+                                                                                                          "TERM_BODY": [
+                                                                                                            "both_paths",
+                                                                                                            {
+                                                                                                              "TERM_CONSTRUCTOR": "bseq",
+                                                                                                              "TERM_BODY": [
+                                                                                                                "both_paths",
+                                                                                                                {
+                                                                                                                  "TERM_CONSTRUCTOR": "bseq",
+                                                                                                                  "TERM_BODY": [
+                                                                                                                    "both_paths",
+                                                                                                                    {
+                                                                                                                      "TERM_CONSTRUCTOR": "bseq",
+                                                                                                                      "TERM_BODY": [
+                                                                                                                        "both_paths",
+                                                                                                                        {
+                                                                                                                          "TERM_CONSTRUCTOR": "bseq",
+                                                                                                                          "TERM_BODY": [
+                                                                                                                            "both_paths",
+                                                                                                                            {
+                                                                                                                              "TERM_CONSTRUCTOR": "bseq",
+                                                                                                                              "TERM_BODY": [
+                                                                                                                                "both_paths",
+                                                                                                                                {
+                                                                                                                                  "TERM_CONSTRUCTOR": "bseq",
+                                                                                                                                  "TERM_BODY": [
+                                                                                                                                    "both_paths",
+                                                                                                                                    {
+                                                                                                                                      "TERM_CONSTRUCTOR": "bseq",
+                                                                                                                                      "TERM_BODY": [
+                                                                                                                                        "both_paths",
+                                                                                                                                        {
+                                                                                                                                          "TERM_CONSTRUCTOR": "asp",
+                                                                                                                                          "TERM_BODY": {
+                                                                                                                                            "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                                                            "ASP_BODY": {
+                                                                                                                                              "ASP_ID": "readfile_range",
+                                                                                                                                              "ASP_TARG_ID": "tc_sys_aadl_140_141_targ"
+                                                                                                                                            }
+                                                                                                                                          }
+                                                                                                                                        },
+                                                                                                                                        {
+                                                                                                                                          "TERM_CONSTRUCTOR": "asp",
+                                                                                                                                          "TERM_BODY": {
+                                                                                                                                            "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                                                            "ASP_BODY": {
+                                                                                                                                              "ASP_ID": "readfile_range",
+                                                                                                                                              "ASP_TARG_ID": "tc_sys_aadl_145_146_targ"
+                                                                                                                                            }
+                                                                                                                                          }
+                                                                                                                                        }
+                                                                                                                                      ]
+                                                                                                                                    },
+                                                                                                                                    {
+                                                                                                                                      "TERM_CONSTRUCTOR": "asp",
+                                                                                                                                      "TERM_BODY": {
+                                                                                                                                        "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                                                        "ASP_BODY": {
+                                                                                                                                          "ASP_ID": "readfile_range",
+                                                                                                                                          "ASP_TARG_ID": "tc_sys_aadl_148_149_targ"
+                                                                                                                                        }
+                                                                                                                                      }
+                                                                                                                                    }
+                                                                                                                                  ]
+                                                                                                                                },
+                                                                                                                                {
+                                                                                                                                  "TERM_CONSTRUCTOR": "asp",
+                                                                                                                                  "TERM_BODY": {
+                                                                                                                                    "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                                                    "ASP_BODY": {
+                                                                                                                                      "ASP_ID": "readfile_range",
+                                                                                                                                      "ASP_TARG_ID": "tc_sys_aadl_154_157_targ"
+                                                                                                                                    }
+                                                                                                                                  }
+                                                                                                                                }
+                                                                                                                              ]
+                                                                                                                            },
+                                                                                                                            {
+                                                                                                                              "TERM_CONSTRUCTOR": "asp",
+                                                                                                                              "TERM_BODY": {
+                                                                                                                                "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                                                "ASP_BODY": {
+                                                                                                                                  "ASP_ID": "readfile_range",
+                                                                                                                                  "ASP_TARG_ID": "tc_sys_aadl_159_162_targ"
+                                                                                                                                }
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          ]
+                                                                                                                        },
+                                                                                                                        {
+                                                                                                                          "TERM_CONSTRUCTOR": "asp",
+                                                                                                                          "TERM_BODY": {
+                                                                                                                            "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                                            "ASP_BODY": {
+                                                                                                                              "ASP_ID": "readfile_range",
+                                                                                                                              "ASP_TARG_ID": "tc_sys_aadl_164_168_targ"
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      ]
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                      "TERM_CONSTRUCTOR": "asp",
+                                                                                                                      "TERM_BODY": {
+                                                                                                                        "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                                        "ASP_BODY": {
+                                                                                                                          "ASP_ID": "readfile_range",
+                                                                                                                          "ASP_TARG_ID": "tc_sys_aadl_305_308_targ"
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  ]
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  "TERM_CONSTRUCTOR": "asp",
+                                                                                                                  "TERM_BODY": {
+                                                                                                                    "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                                    "ASP_BODY": {
+                                                                                                                      "ASP_ID": "readfile_range",
+                                                                                                                      "ASP_TARG_ID": "ts_aadl_48_49_targ"
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              ]
+                                                                                                            },
+                                                                                                            {
+                                                                                                              "TERM_CONSTRUCTOR": "asp",
+                                                                                                              "TERM_BODY": {
+                                                                                                                "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                                "ASP_BODY": {
+                                                                                                                  "ASP_ID": "readfile_range",
+                                                                                                                  "ASP_TARG_ID": "ts_aadl_52_53_targ"
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        },
+                                                                                                        {
+                                                                                                          "TERM_CONSTRUCTOR": "asp",
+                                                                                                          "TERM_BODY": {
+                                                                                                            "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                            "ASP_BODY": {
+                                                                                                              "ASP_ID": "readfile_range",
+                                                                                                              "ASP_TARG_ID": "ts_aadl_113_114_targ"
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      ]
+                                                                                                    },
+                                                                                                    {
+                                                                                                      "TERM_CONSTRUCTOR": "asp",
+                                                                                                      "TERM_BODY": {
+                                                                                                        "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                        "ASP_BODY": {
+                                                                                                          "ASP_ID": "readfile_range",
+                                                                                                          "ASP_TARG_ID": "tc_gumbox_14_16_targ"
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  ]
+                                                                                                },
+                                                                                                {
+                                                                                                  "TERM_CONSTRUCTOR": "asp",
+                                                                                                  "TERM_BODY": {
+                                                                                                    "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                    "ASP_BODY": {
+                                                                                                      "ASP_ID": "readfile_range",
+                                                                                                      "ASP_TARG_ID": "tc_gumbox_19_20_targ"
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              ]
+                                                                                            },
+                                                                                            {
+                                                                                              "TERM_CONSTRUCTOR": "asp",
+                                                                                              "TERM_BODY": {
+                                                                                                "ASP_CONSTRUCTOR": "ASPC",
+                                                                                                "ASP_BODY": {
+                                                                                                  "ASP_ID": "readfile_range",
+                                                                                                  "ASP_TARG_ID": "tc_gumbox_28_30_targ"
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          ]
+                                                                                        },
+                                                                                        {
+                                                                                          "TERM_CONSTRUCTOR": "asp",
+                                                                                          "TERM_BODY": {
+                                                                                            "ASP_CONSTRUCTOR": "ASPC",
+                                                                                            "ASP_BODY": {
+                                                                                              "ASP_ID": "readfile_range",
+                                                                                              "ASP_TARG_ID": "tc_gumbox_38_40_targ"
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      ]
+                                                                                    },
+                                                                                    {
+                                                                                      "TERM_CONSTRUCTOR": "asp",
+                                                                                      "TERM_BODY": {
+                                                                                        "ASP_CONSTRUCTOR": "ASPC",
+                                                                                        "ASP_BODY": {
+                                                                                          "ASP_ID": "readfile_range",
+                                                                                          "ASP_TARG_ID": "tc_gumbox_47_52_targ"
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  ]
+                                                                                },
+                                                                                {
+                                                                                  "TERM_CONSTRUCTOR": "asp",
+                                                                                  "TERM_BODY": {
+                                                                                    "ASP_CONSTRUCTOR": "ASPC",
+                                                                                    "ASP_BODY": {
+                                                                                      "ASP_ID": "readfile_range",
+                                                                                      "ASP_TARG_ID": "tc_gumbox_62_68_targ"
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              ]
+                                                                            },
+                                                                            {
+                                                                              "TERM_CONSTRUCTOR": "asp",
+                                                                              "TERM_BODY": {
+                                                                                "ASP_CONSTRUCTOR": "ASPC",
+                                                                                "ASP_BODY": {
+                                                                                  "ASP_ID": "readfile_range",
+                                                                                  "ASP_TARG_ID": "tc_gumbox_74_77_targ"
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          ]
+                                                                        },
+                                                                        {
+                                                                          "TERM_CONSTRUCTOR": "asp",
+                                                                          "TERM_BODY": {
+                                                                            "ASP_CONSTRUCTOR": "ASPC",
+                                                                            "ASP_BODY": {
+                                                                              "ASP_ID": "readfile_range",
+                                                                              "ASP_TARG_ID": "tc_gumbox_86_94_targ"
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      ]
+                                                                    },
+                                                                    {
+                                                                      "TERM_CONSTRUCTOR": "asp",
+                                                                      "TERM_BODY": {
+                                                                        "ASP_CONSTRUCTOR": "ASPC",
+                                                                        "ASP_BODY": {
+                                                                          "ASP_ID": "readfile_range",
+                                                                          "ASP_TARG_ID": "tc_gumbox_106_111_targ"
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  ]
+                                                                },
+                                                                {
+                                                                  "TERM_CONSTRUCTOR": "asp",
+                                                                  "TERM_BODY": {
+                                                                    "ASP_CONSTRUCTOR": "ASPC",
+                                                                    "ASP_BODY": {
+                                                                      "ASP_ID": "readfile_range",
+                                                                      "ASP_TARG_ID": "tc_gumbox_123_130_targ"
+                                                                    }
+                                                                  }
+                                                                }
+                                                              ]
+                                                            },
+                                                            {
+                                                              "TERM_CONSTRUCTOR": "asp",
+                                                              "TERM_BODY": {
+                                                                "ASP_CONSTRUCTOR": "ASPC",
+                                                                "ASP_BODY": {
+                                                                  "ASP_ID": "readfile_range",
+                                                                  "ASP_TARG_ID": "tc_gumbox_142_149_targ"
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        },
+                                                        {
+                                                          "TERM_CONSTRUCTOR": "asp",
+                                                          "TERM_BODY": {
+                                                            "ASP_CONSTRUCTOR": "ASPC",
+                                                            "ASP_BODY": {
+                                                              "ASP_ID": "readfile_range",
+                                                              "ASP_TARG_ID": "tc_gumbox_163_172_targ"
+                                                            }
+                                                          }
+                                                        }
+                                                      ]
+                                                    },
+                                                    {
+                                                      "TERM_CONSTRUCTOR": "asp",
+                                                      "TERM_BODY": {
+                                                        "ASP_CONSTRUCTOR": "ASPC",
+                                                        "ASP_BODY": {
+                                                          "ASP_ID": "readfile_range",
+                                                          "ASP_TARG_ID": "tc_gumbox_182_191_targ"
+                                                        }
+                                                      }
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "TERM_CONSTRUCTOR": "asp",
+                                                  "TERM_BODY": {
+                                                    "ASP_CONSTRUCTOR": "ASPC",
+                                                    "ASP_BODY": {
+                                                      "ASP_ID": "readfile_range",
+                                                      "ASP_TARG_ID": "tc_gumbox_205_215_targ"
+                                                    }
+                                                  }
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "TERM_CONSTRUCTOR": "asp",
+                                              "TERM_BODY": {
+                                                "ASP_CONSTRUCTOR": "ASPC",
+                                                "ASP_BODY": {
+                                                  "ASP_ID": "readfile_range",
+                                                  "ASP_TARG_ID": "tc_gumbox_228_238_targ"
+                                                }
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "TERM_CONSTRUCTOR": "asp",
+                                          "TERM_BODY": {
+                                            "ASP_CONSTRUCTOR": "ASPC",
+                                            "ASP_BODY": {
+                                              "ASP_ID": "readfile_range",
+                                              "ASP_TARG_ID": "ts_gumbox_14_16_targ"
+                                            }
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "TERM_CONSTRUCTOR": "asp",
+                                      "TERM_BODY": {
+                                        "ASP_CONSTRUCTOR": "ASPC",
+                                        "ASP_BODY": {
+                                          "ASP_ID": "readfile_range",
+                                          "ASP_TARG_ID": "ts_gumbox_19_20_targ"
+                                        }
+                                      }
+                                    }
+                                  ]
+                                },
+                                {
+                                  "TERM_CONSTRUCTOR": "asp",
+                                  "TERM_BODY": {
+                                    "ASP_CONSTRUCTOR": "ASPC",
+                                    "ASP_BODY": {
+                                      "ASP_ID": "readfile_range",
+                                      "ASP_TARG_ID": "ts_gumbox_27_29_targ"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "TERM_CONSTRUCTOR": "asp",
+                              "TERM_BODY": {
+                                "ASP_CONSTRUCTOR": "ASPC",
+                                "ASP_BODY": {
+                                  "ASP_ID": "readfile_range",
+                                  "ASP_TARG_ID": "ts_gumbox_35_37_targ"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "TERM_CONSTRUCTOR": "asp",
+                          "TERM_BODY": {
+                            "ASP_CONSTRUCTOR": "ASPC",
+                            "ASP_BODY": {
+                              "ASP_ID": "readfile_range",
+                              "ASP_TARG_ID": "ts_gumbox_43_47_targ"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "TERM_CONSTRUCTOR": "asp",
+                      "TERM_BODY": {
+                        "ASP_CONSTRUCTOR": "ASPC",
+                        "ASP_BODY": {
+                          "ASP_ID": "readfile_range",
+                          "ASP_TARG_ID": "ts_gumbox_62_64_targ"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "TERM_CONSTRUCTOR": "asp",
+                  "TERM_BODY": {
+                    "ASP_CONSTRUCTOR": "ASPC",
+                    "ASP_BODY": {
+                      "ASP_ID": "readfile_range",
+                      "ASP_TARG_ID": "ts_gumbox_70_74_targ"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "TERM_CONSTRUCTOR": "asp",
+              "TERM_BODY": {
+                "ASP_CONSTRUCTOR": "ASPC",
+                "ASP_BODY": {
+                  "ASP_ID": "readfile_range",
+                  "ASP_TARG_ID": "ts_gumbox_87_92_targ"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "TERM_CONSTRUCTOR": "asp",
+          "TERM_BODY": {
+            "ASP_CONSTRUCTOR": "SIG"
+          }
+        }
+      ]
+    },
+    {
+      "TERM_CONSTRUCTOR": "asp",
+      "TERM_BODY": {
+        "ASP_CONSTRUCTOR": "APPR"
+      }
+    }
+  ]
+}

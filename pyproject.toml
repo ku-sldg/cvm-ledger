@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=42"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cvm-ledger"
+version = "0.1.0"
+description = "Run Copland protocols on the CVM and record the evidence bundles in an immudb ledger"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+immudb = ["immudb-py>=1.5"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["cvm_ledger*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "ledger: tests needing an ephemeral immudb server (skipped when the immudb binary is absent)",
+    "cvm: end-to-end tests requiring the local CVM binary and asp-libs",
+]
