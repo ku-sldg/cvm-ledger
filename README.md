@@ -6,17 +6,21 @@ lifecycle-attestation client for HAMR projects, carved out of pybb.
 
 Design and build plan: [docs/design.md](docs/design.md).
 
-Status: steps 1 and 2 of the build order landed. `measure`, `publish`,
-`bless`, `provision` and `show` work against the real CVM; `appraise` and
-`attest` are step 3.
+Status: steps 1 to 3 of the build order landed. Every verb works against
+the real CVM (`feature/copland-provenance`), the `ledger-asps` asp-libs
+binaries and the verified summarizer of copland-evidence-tools.
 
 ```bash
 cvm-ledger measure   <protocol-dir> [--no-publish [-o <bundle-dir>]]
 cvm-ledger publish   <bundle-dir>
 cvm-ledger bless     <bid> [--note ...]
 cvm-ledger provision <protocol-dir> [--note ...]
+cvm-ledger appraise  <bid> [--against <bid>|blessing/<bid>] [--no-publish [-o <bundle-dir>]]
+cvm-ledger attest    <protocol-dir> [--against ...]
 cvm-ledger show      <bid>
 ```
+
+Exit codes: 0 pass, 1 a failing verdict, 2 an error or refusal.
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -e '.[dev,immudb]'

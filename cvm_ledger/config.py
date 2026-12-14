@@ -38,6 +38,9 @@ class CvmConfig(BaseModel):
         "ASP_BIN", os.path.expanduser("~/Claude_workspace/asp-libs/target/release")))
     log_level: str = "Info"
     timeout_s: int = 1200
+    # the verified appraisal summarizer (copland-evidence-tools); appraisal fails closed without it
+    evidence_tools: str = Field(default_factory=lambda: _env(
+        "EVIDENCE_TOOLS", os.path.expanduser("~/Claude_workspace/copland-evidence-tools/_build/default/theories/copland_evidence_tools")))
     # prepended to PATH for the CVM and its forked ASPs: command ASPs resolve
     # tools by name, and ~/Documents binaries are TCC-restricted on macOS
     path_prepend: List[str] = Field(default_factory=lambda: [

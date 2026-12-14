@@ -8,6 +8,7 @@ import sys
 import tempfile
 from typing import List, Optional
 
+from .appraise import appraise, attest, interpret, publish_appraisal, run_appraisal
 from .bundle_dir import Bundle
 from .common import LedgerError
 from .config import CvmConfig, LedgerConfig
@@ -15,32 +16,52 @@ from .cvm import CvmError, CvmSubprocessClient, ProtocolDir
 from .ledger_immudb import open_ledger
 from .prov import bless, show
 from .runs import publish_measurement, run_measurement
+from .summarizer import Component, VerifiedSummarizer, overall
 
-EXIT_OK, EXIT_REFUSED, EXIT_FAILED = 0, 1, 2
+EXIT_OK, EXIT_FAILED_VERDICT, EXIT_ERROR = 0, 1, 2
 
 
-def _publish_bundle(bundle: Bundle, ledger, config: LedgerConfig) -> str:
-    if bundle.meta.role != "measurement":
-        raise LedgerError("publishing an appraisal bundle directory is not supported yet")
-    rec = publish_measurement(bundle, ledger, config)
-    return rec.bid
+def _client() -> CvmSubprocessClient:
+    return CvmSubprocessClient(CvmConfig())
+
+
+def _summarizer() -> VerifiedSummarizer:
+    return VerifiedSummarizer(CvmConfig().evidence_tools)
+
+
+def print_verdict(components: List[Component]) -> int:
+    """`verdict: pass` or the failing components; the exit code."""
+    failing = [c for c in components if not c.passed]
+    if overall(components):
+        print(f"verdict: pass ({len(components)} components)")
+        return EXIT_OK
+    print(f"verdict: FAIL ({len(failing)} of {len(components)} components)")
+    for c in failing:
+        print(f"  {c.targ_id or c.target_asp}: {c.appr_asp}: {c.reason or 'failed'}")
+    return EXIT_FAILED_VERDICT
+
+
+def _publish(bundle: Bundle, ledger, config: LedgerConfig) -> int:
+    if bundle.meta.role == "measurement":
+        print(publish_measurement(bundle, ledger, config).bid)
+        return EXIT_OK
+    rec, components = publish_appraisal(bundle, ledger, config, _summarizer())
+    print(rec.bid)
+    return print_verdict(components)
 
 
 def cmd_measure(args) -> int:
-    protocol = ProtocolDir.load(args.protocol_dir)
-    bundle = run_measurement(CvmSubprocessClient(CvmConfig()), protocol)
+    bundle = run_measurement(_client(), ProtocolDir.load(args.protocol_dir))
     if args.no_publish:
-        out = args.out or tempfile.mkdtemp(prefix="cvm-ledger-")
-        print(bundle.write(out))
+        print(bundle.write(args.out or tempfile.mkdtemp(prefix="cvm-ledger-")))
         return EXIT_OK
-    print(_publish_bundle(bundle, open_ledger(LedgerConfig()), LedgerConfig()))
-    return EXIT_OK
+    config = LedgerConfig()
+    return _publish(bundle, open_ledger(config), config)
 
 
 def cmd_publish(args) -> int:
-    bundle = Bundle.load(args.bundle_dir)
-    print(_publish_bundle(bundle, open_ledger(LedgerConfig()), LedgerConfig()))
-    return EXIT_OK
+    config = LedgerConfig()
+    return _publish(Bundle.load(args.bundle_dir), open_ledger(config), config)
 
 
 def cmd_bless(args) -> int:
@@ -55,11 +76,32 @@ def cmd_provision(args) -> int:
         raise LedgerError("provision --no-publish is refused: a blessing needs the bundle in the ledger")
     config = LedgerConfig()
     ledger = open_ledger(config)
-    bundle = run_measurement(CvmSubprocessClient(CvmConfig()), ProtocolDir.load(args.protocol_dir))
-    bid = _publish_bundle(bundle, ledger, config)
-    bless(ledger, config, bid, note=args.note or "")
-    print(bid)
+    rec = publish_measurement(run_measurement(_client(), ProtocolDir.load(args.protocol_dir)), ledger, config)
+    bless(ledger, config, rec.bid, note=args.note or "")
+    print(rec.bid)
     return EXIT_OK
+
+
+def cmd_appraise(args) -> int:
+    config = LedgerConfig()
+    ledger = open_ledger(config)
+    if args.no_publish:
+        bundle = run_appraisal(_client(), ledger, args.bid, args.against)
+        components = interpret(bundle, _summarizer())
+        print(bundle.write(args.out or tempfile.mkdtemp(prefix="cvm-ledger-")))
+        return print_verdict(components)
+    rec, components = appraise(_client(), ledger, config, _summarizer(), args.bid, args.against)
+    print(rec.bid)
+    return print_verdict(components)
+
+
+def cmd_attest(args) -> int:
+    config = LedgerConfig()
+    measurement, appraisal, components = attest(_client(), open_ledger(config), config, _summarizer(),
+                                                ProtocolDir.load(args.protocol_dir), args.against)
+    print(measurement.bid)
+    print(appraisal.bid)
+    return print_verdict(components)
 
 
 def cmd_show(args) -> int:
@@ -71,13 +113,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="cvm-ledger", description=__doc__)
     sub = p.add_subparsers(dest="verb", required=True)
 
+    def no_publish(sp, what: str) -> None:
+        sp.add_argument("--no-publish", action="store_true", help=f"write {what} instead of publishing")
+        sp.add_argument("-o", "--out", metavar="BUNDLE_DIR", help="where --no-publish writes (default: a temp dir)")
+
     m = sub.add_parser("measure", help="run a protocol dir's term and publish the bundle")
     m.add_argument("protocol_dir")
-    m.add_argument("--no-publish", action="store_true", help="write a bundle dir instead of publishing")
-    m.add_argument("-o", "--out", metavar="BUNDLE_DIR", help="where --no-publish writes (default: a temp dir)")
+    no_publish(m, "a bundle dir")
     m.set_defaults(fn=cmd_measure)
 
-    pb = sub.add_parser("publish", help="publish a bundle dir measured elsewhere")
+    pb = sub.add_parser("publish", help="publish a bundle dir measured or appraised elsewhere")
     pb.add_argument("bundle_dir")
     pb.set_defaults(fn=cmd_publish)
 
@@ -92,6 +137,17 @@ def build_parser() -> argparse.ArgumentParser:
     pv.add_argument("--no-publish", action="store_true", help=argparse.SUPPRESS)
     pv.set_defaults(fn=cmd_provision)
 
+    ap = sub.add_parser("appraise", help="judge a stored measurement against the reference")
+    ap.add_argument("bid")
+    ap.add_argument("--against", metavar="REF", help="a measurement bid or blessing/<bid> (default: latest blessing)")
+    no_publish(ap, "the appraisal bundle dir")
+    ap.set_defaults(fn=cmd_appraise)
+
+    at = sub.add_parser("attest", help="measure, publish, then appraise")
+    at.add_argument("protocol_dir")
+    at.add_argument("--against", metavar="REF")
+    at.set_defaults(fn=cmd_attest)
+
     s = sub.add_parser("show", help="print a bundle's record, verdict and provenance view")
     s.add_argument("bid")
     s.set_defaults(fn=cmd_show)
@@ -104,7 +160,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return args.fn(args)
     except (LedgerError, CvmError, FileNotFoundError, ValueError) as e:
         print(f"cvm-ledger {args.verb}: {e}", file=sys.stderr)
-        return EXIT_FAILED
+        return EXIT_ERROR
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -1,0 +1,136 @@
+"""
+Interpretation of an appraisal package by the verified appraisal summary.
+
+copland-evidence-tools (Rocq, CakeML-extracted) re-partitions the flat RawEv
+into one entry per appraisal event with a machine-checked theorem: every slot
+accounted for, each entry's appraiser the session-declared companion of its
+measurement. Python only reads each entry: slot 0 decoded as "" is a pass,
+anything else the reason; the target id is the appraised event's asp_targid.
+The tool reads its request from a file: real evidence exceeds the CakeML argv
+buffer. Its summary JSON repeats keys for repeated ASP ids, so it is parsed
+as pairs.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import subprocess
+import tempfile
+from abc import ABC, abstractmethod
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel
+
+from .common import LedgerError
+from .ledger import prov_slot_name, is_prov_asp
+
+
+class Component(BaseModel):
+    """One appraised event."""
+
+    appr_asp: str
+    target_asp: str
+    targ_id: Optional[str] = None
+    passed: bool
+    reason: str = ""
+    args: dict = {}
+
+
+class SummaryError(LedgerError):
+    """The summarizer refused or failed: the appraisal fails closed."""
+
+
+def decode_verdict(raw: str) -> tuple:
+    try:
+        decoded = base64.b64decode(raw).decode()
+    except Exception:
+        decoded = raw
+    return (True, "") if decoded == "" else (False, decoded)
+
+
+def component_id(asp_id: str, args: dict) -> Optional[str]:
+    """What a component is attributed to: the prov slot name for a prov event, else its asp_targid."""
+    if is_prov_asp(asp_id):
+        return prov_slot_name(asp_id, args)
+    return args.get("asp_targid") or None
+
+
+def _appraised(et: Any) -> tuple:
+    """(appraised ASP id, its args) from an entry's EvidenceT: the top node is
+    the appraisal event carrying the appraised measurement's args."""
+    if isinstance(et, dict) and et.get("EvidenceT_CONSTRUCTOR") == "asp_evt":
+        body = et.get("EvidenceT_BODY", [])
+        params = body[1] if len(body) > 1 else {}
+        args = dict(params.get("ASP_ARGS") or {})
+        sub = body[2] if len(body) > 2 else None
+        if isinstance(sub, dict) and sub.get("EvidenceT_CONSTRUCTOR") == "asp_evt":
+            return sub["EvidenceT_BODY"][1].get("ASP_ID", "unknown"), args
+        return "unknown", args
+    return "unknown", {}
+
+
+def _plain(obj: Any) -> Any:
+    if isinstance(obj, list) and obj and all(isinstance(x, tuple) and len(x) == 2 for x in obj):
+        return {k: _plain(v) for k, v in obj}
+    if isinstance(obj, list):
+        return [_plain(x) for x in obj]
+    return obj
+
+
+class Summarizer(ABC):
+    @abstractmethod
+    def summarize(self, response: dict, session: dict) -> List[Component]:
+        """One Component per appraisal event of `response`'s package, or raise SummaryError."""
+
+
+class VerifiedSummarizer(Summarizer):
+    def __init__(self, binary: str, timeout_s: int = 300):
+        self.binary, self.timeout_s = binary, timeout_s
+
+    def available(self) -> bool:
+        return os.path.isfile(self.binary) and os.access(self.binary, os.X_OK)
+
+    def summarize(self, response: dict, session: dict) -> List[Component]:
+        if not self.available():
+            raise SummaryError(f"verified summarizer not found at {self.binary}")
+        payload = response.get("PAYLOAD")
+        if not isinstance(payload, list) or len(payload) < 2:
+            raise SummaryError("response has no evidence payload to summarize")
+        request = {"TYPE": "REQUEST", "ACTION": "APPSUMM", "ATTESTATION_SESSION": session, "EVIDENCE": payload}
+        fd, req_path = tempfile.mkstemp(suffix="_appsumm.json", prefix="cvm-ledger-")
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(request, f)
+            proc = subprocess.run([self.binary, "--req_file", req_path], capture_output=True, text=True,
+                                  timeout=self.timeout_s)
+        finally:
+            os.unlink(req_path)
+        out = proc.stdout.strip()
+        if proc.returncode != 0 or not out.startswith("{"):
+            raise SummaryError(f"summarizer failed: {(proc.stderr or out)[:300]}")
+        top = dict(json.loads(out, object_pairs_hook=lambda p: p))
+        if not top.get("SUCCESS"):
+            raise SummaryError(f"summarizer refused the evidence: {out[:300]}")
+        results: List[Component] = []
+        slots = 0
+        for aid, inner in top["PAYLOAD"]:
+            for appr_id, pair in inner:
+                et_pairs, rawev = pair
+                et = _plain(et_pairs)
+                rv = dict(rawev)["RawEv"]
+                slots += len(rv)
+                passed, reason = decode_verdict(rv[0] if rv else "")
+                target_asp, args = _appraised(et)
+                results.append(Component(appr_asp=appr_id, target_asp=target_asp if target_asp != "unknown" else aid,
+                                         targ_id=component_id(aid, args), passed=passed, reason=reason, args=args))
+        original = len(payload[0].get("RawEv", []))
+        if slots != original:
+            raise SummaryError(f"summary slot accounting mismatch: entries carry {slots}, response has {original}")
+        return results
+
+
+def overall(components: List[Component]) -> bool:
+    """Pass iff there is at least one component and none failed."""
+    return bool(components) and all(c.passed for c in components)

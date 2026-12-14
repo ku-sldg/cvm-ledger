@@ -25,7 +25,15 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CVM_LEDGER_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("CVM_LEDGER_IMMUDB_PASSWORD", "unused")
     proto = bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a")
-    return {"proto": str(proto), "ledger": tmp_path / "ledger.jsonl", "tmp": tmp_path}
+    # one target re-pointed at a scratch copy, so the smoke can edit it
+    args = json.loads((proto / "asp_args.json").read_text())
+    first = next(iter(args["hashfile"].values()))
+    editable = tmp_path / "editable.aadl"
+    shutil.copy(first["filepath"], editable)
+    first["filepath"] = str(editable)
+    (proto / "asp_args.json").write_text(json.dumps(args, indent=1))
+    return {"proto": str(proto), "ledger": tmp_path / "ledger.jsonl", "tmp": tmp_path,
+            "editable": editable, "edited_targ": first["asp_targid"]}
 
 
 def test_measure_publish_bless_show_provision(env, capsys):
@@ -67,3 +75,44 @@ def test_measure_publish_bless_show_provision(env, capsys):
     bid3 = capsys.readouterr().out.strip()
     assert FileLedger(env["ledger"]).get(bid3).role == "measurement"
     assert main(["show", "0" * 64]) == 2
+
+
+def test_attest_and_appraise_against_the_blessing(env, capsys):
+    assert main(["provision", env["proto"], "--note", "ref"]) == 0
+    ref = capsys.readouterr().out.strip()
+
+    assert main(["attest", env["proto"]]) == 0
+    mbid, abid, verdict = capsys.readouterr().out.splitlines()
+    assert verdict == "verdict: pass (17 components)"
+    led = FileLedger(env["ledger"])
+    arec = led.get(abid)
+    assert arec.role == "appraisal" and arec.inputs[0].bid == mbid and arec.inputs[0].binding_hash == led.get(mbid).rawev_sha256
+    assert arec.golden_provenance[0].ref == f"blessing/{ref}" and env["edited_targ"] in arec.golden_provenance[0].targets
+    assert arec.verdict.interpreter == "verified-summary" and arec.assurance == "signed+nonce"
+
+    with open(env["editable"], "a") as f:
+        f.write("\n-- edited after the blessing\n")
+    assert main(["attest", env["proto"]]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[2] == "verdict: FAIL (1 of 17 components)" and out[3].startswith(f"  {env['edited_targ']}: goldenbytes_appr:")
+    mbid2 = out[0]
+    assert main(["show", mbid2]) == 0
+    judged = json.loads(capsys.readouterr().out)
+    assert judged["judged_by"][0]["passed"] is False and judged["judged_by"][0]["against"] == [f"blessing/{ref}"]
+
+    # the same bundle judged against the edited measurement as reference: everything matches
+    assert main(["appraise", mbid2, "--against", mbid2]) == 2
+    assert "its own reference" in capsys.readouterr().err
+    out = env["tmp"] / "appraisal"
+    assert main(["appraise", mbid2, "--against", ref, "--no-publish", "-o", str(out)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == str(out) and lines[1].startswith("verdict: FAIL")
+    assert json.loads((out / "bundle.json").read_text())["judged"] == mbid2
+    assert main(["publish", str(out)]) == 1
+    abid2 = capsys.readouterr().out.splitlines()[0]
+    assert main(["publish", str(out)]) == 2
+    assert "duplicate" in capsys.readouterr().err
+    assert main(["show", abid2]) == 0
+    rec = json.loads(capsys.readouterr().out)["record"]
+    assert rec["verdict"]["passed"] is False and rec["verdict"]["failing"][0]["targ_id"] == env["edited_targ"]
+    assert rec["golden_provenance"][0]["ref"] == f"bundle/{ref}"
