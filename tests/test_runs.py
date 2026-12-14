@@ -1,0 +1,233 @@
+"""measure, publish, bless, show over a synthetic CVM and a FileLedger."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from cvm_ledger.bundle_dir import Bundle, BundleMeta
+from cvm_ledger.common import DuplicateNonceError, LedgerError
+from cvm_ledger.config import LedgerConfig
+from cvm_ledger.copland import bare_term, iter_aspc_bodies
+from cvm_ledger.cvm import ProtocolDir
+from cvm_ledger.ledger import FileLedger, sha256_hex
+from cvm_ledger.prov import bless, prov_view_of, show
+from cvm_ledger.runs import (
+    LEDGER_ASPS,
+    check_bare,
+    fetch_package,
+    ledger_protocol,
+    measurement_term,
+    publish_measurement,
+    run_measurement,
+    term_constructors,
+)
+
+from helpers import FIXTURES, SynthClient, bare_protocol_dir
+
+TARGETS = [("hashfile", "a_targ", {"filepath": "/a"}), ("hashfile", "b_targ", {"filepath": "/b"})]
+
+
+@pytest.fixture
+def proto(tmp_path) -> ProtocolDir:
+    return ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
+
+
+@pytest.fixture
+def config(tmp_path) -> LedgerConfig:
+    return LedgerConfig(file_ledger=str(tmp_path / "ledger.jsonl"), state_dir=str(tmp_path / "state"),
+                        password="unused", appraiser_id="ap-test", verify_key_path="/nonexistent.pem")
+
+
+@pytest.fixture
+def ledger(config) -> FileLedger:
+    return FileLedger(config.file_ledger)
+
+
+# ── terms ────────────────────────────────────────────────────────────────────
+
+
+def test_bare_term_strips_sig_appr_and_prov():
+    legacy = json.loads((FIXTURES / "temp_control_aadl_slang_l1a" / "term.json").read_text())
+    assert {"SIG", "APPR"} <= term_constructors(legacy)
+    bare = bare_term(legacy)
+    assert not (term_constructors(bare) & {"SIG", "APPR", "prov"})
+    assert len(list(iter_aspc_bodies(bare))) == 4
+    assert bare_term({"TERM_CONSTRUCTOR": "asp", "TERM_BODY": {"ASP_CONSTRUCTOR": "SIG"}}) is None
+    wrapped = {"TERM_CONSTRUCTOR": "prov", "TERM_BODY": bare}
+    assert bare_term(wrapped) == bare
+
+
+def test_measurement_term_wraps_the_bare_term(proto):
+    t = measurement_term(proto)
+    assert t["TERM_CONSTRUCTOR"] == "lseq" and t["TERM_BODY"][1]["TERM_BODY"]["ASP_CONSTRUCTOR"] == "SIG"
+    inner = t["TERM_BODY"][0]
+    assert inner["TERM_CONSTRUCTOR"] == "prov"
+    split = inner["TERM_BODY"]
+    assert split["TERM_CONSTRUCTOR"] == "bseq" and split["TERM_BODY"][0] == "left_path"
+    assert split["TERM_BODY"][1]["TERM_BODY"]["ASP_BODY"]["ASP_ID"] == "generate_nonce"
+    bodies = list(iter_aspc_bodies(split["TERM_BODY"][2]))
+    assert len(bodies) == 4 and all(set(b) == {"ASP_ID", "ASP_ARGS"} for b in bodies)
+    assert all("golden_b64" not in b["ASP_ARGS"] and b["ASP_ARGS"]["asp_targid"] for b in bodies)
+
+
+def test_a_term_with_sig_or_appr_is_refused(tmp_path):
+    legacy = ProtocolDir.load(FIXTURES / "temp_control_aadl_slang_l1a")
+    with pytest.raises(LedgerError, match="carries APPR, SIG"):
+        measurement_term(legacy)
+    with pytest.raises(LedgerError, match="carries prov;"):
+        check_bare({"TERM_CONSTRUCTOR": "prov", "TERM_BODY": bare_term(legacy.term)})
+
+
+def test_ledger_protocol_adds_the_ledger_asps_without_touching_the_dir(proto):
+    lp = ledger_protocol(proto)
+    assert set(LEDGER_ASPS) <= set(lp.manifest["ASPS"]) and "generate_nonce" in lp.manifest["ASPS"]
+    assert "prov:self" not in lp.manifest["ASPS"]
+    comps = lp.session["Session_Context"]["ASP_Comps"]
+    assert comps["generate_nonce"] == "nonce_appr" and comps["prov:self"] == "goldenbytes_appr" and comps["hashfile"] == "goldenbytes_appr"
+    assert "generate_nonce" not in proto.session["Session_Context"]["ASP_Types"]
+    on_disk = json.loads((Path(proto.path) / "manifest.json").read_text())
+    assert "generate_nonce" not in on_disk["ASPS"]
+
+
+# ── bundle directories ───────────────────────────────────────────────────────
+
+
+def test_bundle_dir_round_trips_and_validates(tmp_path):
+    b = Bundle.of_run("proto", {"ASPS": []}, {"TERM": {}, "ATTESTATION_SESSION": {}, "EVIDENCE": []},
+                      {"TYPE": "RESPONSE", "ACTION": "RUN", "SUCCESS": True, "PAYLOAD": [{"RawEv": []}, {}]})
+    assert b.meta.role == "measurement" and b.meta.tool_version and b.meta.measured_at.endswith("Z")
+    out = b.write(tmp_path / "bd")
+    assert sorted(p.name for p in out.iterdir()) == ["bundle.json", "manifest.json", "request.json", "response.json"]
+    again = Bundle.load(out)
+    assert again.model_dump(exclude={"path"}) == b.model_dump(exclude={"path"}) and again.path == str(out)
+    (out / "response.json").unlink()
+    with pytest.raises(LedgerError, match="missing response.json"):
+        Bundle.load(out)
+    with pytest.raises(ValueError, match="names the bid it judged"):
+        BundleMeta(protocol_id="p", measured_at="t", role="appraisal")
+    with pytest.raises(ValueError, match="no judged"):
+        BundleMeta(protocol_id="p", measured_at="t", judged="x" * 64)
+    failed = Bundle.of_run("proto", {}, {"ATTESTATION_SESSION": {}}, {"SUCCESS": False, "PAYLOAD": "boom"})
+    with pytest.raises(LedgerError, match="no package"):
+        failed.payload
+
+
+def test_nested_appraisal_dir_loads_and_writes(tmp_path):
+    m = Bundle.of_run("proto", {}, {"ATTESTATION_SESSION": {}}, {"SUCCESS": True, "PAYLOAD": [{"RawEv": []}, {}]})
+    m.appraisal = Bundle.of_run("proto", {}, {"ATTESTATION_SESSION": {}}, {"SUCCESS": True, "PAYLOAD": [{"RawEv": []}, {}]},
+                                role="appraisal", judged="a" * 64, against="b" * 64)
+    m.write(tmp_path / "bd")
+    again = Bundle.load(tmp_path / "bd")
+    assert again.appraisal is not None and again.appraisal.meta.judged == "a" * 64
+    assert again.appraisal.path == str(tmp_path / "bd" / "appraisal")
+    (tmp_path / "bd" / "appraisal" / "bundle.json").write_text(json.dumps({"protocol_id": "proto", "measured_at": "t"}))
+    with pytest.raises(LedgerError, match="not an appraisal bundle"):
+        Bundle.load(tmp_path / "bd")
+
+
+# ── measure and publish ──────────────────────────────────────────────────────
+
+
+def test_run_measurement_sends_the_wrapped_request_and_describes(proto):
+    client = SynthClient(TARGETS)
+    bundle = run_measurement(client, proto)
+    manifest, request = client.requests[0]
+    assert bundle.manifest == manifest and bundle.request == request and "generate_nonce" in manifest["ASPS"]
+    assert request["TERM"] == measurement_term(proto) and request["EVIDENCE"][1] == {"EvidenceT_CONSTRUCTOR": "mt_evt"}
+    assert request["ATTESTATION_SESSION"]["Session_Context"]["ASP_Comps"]["prov:asp"] == "goldenbytes_appr"
+    assert bundle.meta.protocol_id == "l1a" and bundle.meta.role == "measurement" and bundle.path is None
+
+
+def test_publish_measurement_archives_and_commits(proto, config, ledger):
+    client = SynthClient(TARGETS)
+    bundle = run_measurement(client, proto)
+    rec = publish_measurement(bundle, ledger, config)
+    assert rec.bid == sha256_hex(client.nonces[0]) and rec.role == "measurement" and rec.protocol_id == "l1a"
+    assert rec.assurance == "signed+nonce" and rec.signature.asp == "sig" and rec.exception_reason is None
+    assert rec.appraiser_id == "ap-test" and rec.committer_fp == "" and rec.tool_version
+    assert ledger.get(rec.bid) == rec and ledger.tx_of(f"bundle/{rec.bid}") == 1
+    # the package and the four inputs are archived content-addressed and resolve back
+    stored, payload, session = fetch_package(ledger, rec.bid)
+    assert payload == bundle.payload and session == bundle.session
+    for which in ("manifest", "session", "term", "evidence"):
+        ref = rec.request[which]
+        assert ref.encoding == "json" and ref.locations[0].path.endswith(f"{ref.blob_sha256}.json")
+    assert rec.request.term.blob_sha256 == sha256_hex(json.dumps(bundle.request["TERM"], sort_keys=True, separators=(",", ":")).encode())
+    # the same package again: refused, nothing written
+    with pytest.raises(DuplicateNonceError):
+        publish_measurement(bundle, ledger, config)
+    assert len(ledger) == 1
+    # a fresh run is a new bid
+    rec2 = publish_measurement(run_measurement(client, proto), ledger, config)
+    assert rec2.bid != rec.bid and len(ledger) == 2
+
+
+def test_publish_round_trips_through_a_bundle_dir(proto, config, ledger, tmp_path):
+    bundle = run_measurement(SynthClient(TARGETS), proto)
+    bundle.write(tmp_path / "bd")
+    rec = publish_measurement(Bundle.load(tmp_path / "bd"), ledger, config)
+    assert ledger.get(rec.bid).response_sha256 == rec.response_sha256
+    with pytest.raises(LedgerError, match="role is appraisal"):
+        publish_measurement(Bundle.of_run("p", {}, {}, {}, role="appraisal", judged="a" * 64, against="b" * 64), ledger, config)
+
+
+def test_minimum_assurance_refuses_unsigned_unless_excepted(proto, config, ledger):
+    bundle = run_measurement(SynthClient(TARGETS, signed=False), proto)
+    with pytest.raises(LedgerError, match="assurance nonce below minimum signed\\+nonce"):
+        publish_measurement(bundle, ledger, config)
+    assert len(ledger) == 0
+    excepted = config.model_copy(update={"assurance_exceptions": {"l1a": "laptop run"}})
+    rec = publish_measurement(bundle, ledger, excepted)
+    assert rec.exception_reason == "laptop run" and rec.assurance == "nonce" and rec.signature is None
+
+
+def test_a_package_without_a_nonce_never_publishes(proto, config, ledger):
+    class NoNonce(SynthClient):
+        def run(self, manifest, request):
+            resp = super().run(manifest, request)
+            et = resp["PAYLOAD"][1]
+            # drop the nonce branch: replace the split with its measured side
+            def strip(node):
+                if node.get("EvidenceT_CONSTRUCTOR") == "split_evt":
+                    return node["EvidenceT_BODY"][1]
+                if node.get("EvidenceT_CONSTRUCTOR") == "asp_evt":
+                    node["EvidenceT_BODY"][2] = strip(node["EvidenceT_BODY"][2])
+                return node
+            from helpers import fill_rawev
+            resp["PAYLOAD"], _ = fill_rawev(strip(et), request["ATTESTATION_SESSION"])
+            return resp
+    with pytest.raises(LedgerError, match="no generate_nonce"):
+        run_measurement(NoNonce(TARGETS), proto)
+
+
+# ── bless and show ───────────────────────────────────────────────────────────
+
+
+def test_bless_needs_a_measurement_with_provenance(proto, config, ledger):
+    r1 = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    assert prov_view_of(ledger, r1.bid).asps == {"generate_nonce": prov_view_of(ledger, r1.bid).asps["generate_nonce"],
+                                                 "hashfile": prov_view_of(ledger, r1.bid).asps["hashfile"]}
+    assert prov_view_of(ledger, r1.bid).cvm_version == "0.6.0-test"
+    b = bless(ledger, config, r1.bid, note="first")
+    assert b.protocol_id == "l1a" and b.appraiser_id == "ap-test" and ledger.latest_blessing("l1a").bundle_bid == r1.bid
+    with pytest.raises(LedgerError, match="already blessed"):
+        bless(ledger, config, r1.bid)
+    unwrapped = publish_measurement(run_measurement(SynthClient(TARGETS, prov=False), proto), ledger, config)
+    assert prov_view_of(ledger, unwrapped.bid) is None
+    with pytest.raises(LedgerError, match="no provenance"):
+        bless(ledger, config, unwrapped.bid)
+    with pytest.raises(LedgerError, match="not in the ledger"):
+        bless(ledger, config, "0" * 64)
+
+
+def test_show_reads_the_record_and_what_is_derived(proto, config, ledger):
+    r1 = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    out = show(ledger, r1.bid)
+    assert out["key"] == f"bundle/{r1.bid}" and out["record"]["schema"] == "cvm-ledger/v1"
+    assert out["assurance"] == "signed+nonce" and out["freshness"] == "post-hoc"
+    assert out["blessed"] is None and out["judged_by"] == []
+    assert out["prov"]["cvm_version"] == "0.6.0-test" and set(out["prov"]["values"]) >= {"self", "version", "input:term", "asp:hashfile"}
+    bless(ledger, config, r1.bid, note="ref")
+    assert show(ledger, r1.bid)["blessed"]["note"] == "ref"
+    json.dumps(out)  # printable

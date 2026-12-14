@@ -292,3 +292,28 @@ def normalize_term(term: dict) -> dict:
             if key not in _ASPC_BODY_KEYS:
                 del asp_body[key]
     return term
+
+
+def bare_term(term: dict) -> Optional[dict]:
+    """A copy of a legacy protocol term with every SIG and APPR node removed
+    and `prov` wrappers unwrapped: the bare measurement term a protocol
+    directory holds. None when nothing measuring is left."""
+    if not isinstance(term, dict):
+        return term
+    ctor, body = term.get("TERM_CONSTRUCTOR", ""), term.get("TERM_BODY")
+    if ctor == "asp":
+        return None if isinstance(body, dict) and body.get("ASP_CONSTRUCTOR") in ("SIG", "APPR") else copy.deepcopy(term)
+    if ctor == "prov":
+        return bare_term(body)
+    if ctor == "lseq" and isinstance(body, list):
+        kept = [c for c in (bare_term(x) for x in body) if c is not None]
+        if not kept:
+            return None
+        return kept[0] if len(kept) == 1 else {"TERM_CONSTRUCTOR": "lseq", "TERM_BODY": kept}
+    if ctor in ("bseq", "bpar") and isinstance(body, list) and len(body) == 3:
+        null = {"TERM_CONSTRUCTOR": "asp", "TERM_BODY": {"ASP_CONSTRUCTOR": "NULL"}}
+        return {"TERM_CONSTRUCTOR": ctor, "TERM_BODY": [body[0], bare_term(body[1]) or null, bare_term(body[2]) or null]}
+    if ctor == "att" and isinstance(body, list) and len(body) == 2:
+        inner = bare_term(body[1])
+        return None if inner is None else {"TERM_CONSTRUCTOR": "att", "TERM_BODY": [body[0], inner]}
+    return copy.deepcopy(term)

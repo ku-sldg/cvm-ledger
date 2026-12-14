@@ -6,8 +6,17 @@ lifecycle-attestation client for HAMR projects, carved out of pybb.
 
 Design and build plan: [docs/design.md](docs/design.md).
 
-Status: step 1 of the build order landed (models, schema v1, file and immudb
-ledgers, config, protocol directories). No CLI yet.
+Status: steps 1 and 2 of the build order landed. `measure`, `publish`,
+`bless`, `provision` and `show` work against the real CVM; `appraise` and
+`attest` are step 3.
+
+```bash
+cvm-ledger measure   <protocol-dir> [--no-publish [-o <bundle-dir>]]
+cvm-ledger publish   <bundle-dir>
+cvm-ledger bless     <bid> [--note ...]
+cvm-ledger provision <protocol-dir> [--note ...]
+cvm-ledger show      <bid>
+```
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -e '.[dev,immudb]'
