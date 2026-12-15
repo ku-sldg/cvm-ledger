@@ -295,6 +295,21 @@ everything: the restore path.
 A ledger is named by a locator: a directory (`file`), `immudb://user@host:port/db`
 (password from the configured secret), or `git:<clone path>`.
 
+### Backup before a merge (decided 2026-12-15)
+
+A merge writes into a ledger, and the ledger it writes into is the one copy
+of that host's evidence. So the convention: before `push` or `pull` writes
+anywhere, the host's own ledger is replayed in full into its backup,
+`CVM_LEDGER_BACKUP`, a locator, normally `git:<clone>` with a private GitHub
+origin so the evidence leaves the host. `backup()` is `sync` over everything
+followed by a check that every key of the local history exists in the
+backup; it fails closed on no configured backup, a replay that stopped, a
+missing record, or a rejected push, and the merge never starts. `--no-backup`
+is the explicit opt-out; `backup` runs the step alone. A backup repository
+is a ledger like any other, so several hosts could share one, but a nonce
+reused between two hosts would then stop one host's backup: one repository
+per host.
+
 ### The blessing chain
 
 A blessing names the blessings it replaces: `supersedes: [<bundle bid>...]`.
@@ -336,6 +351,7 @@ refused as a reference, and `show` prints its incidents.
 2. The blessing chain: `supersedes`, head and fork logic, `bless --supersedes`.
 3. `sync.py` with the file and immudb backends; `push`, `pull`, locators.
 4. `GitLedger`. The scenario below runs on the real CVM as a smoke test.
+5. Backup before a merge: `backup()`, the `backup` verb, `--no-backup`.
 
 ### Scenario
 

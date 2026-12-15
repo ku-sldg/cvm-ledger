@@ -67,6 +67,8 @@ class LedgerConfig(BaseModel):
     min_assurance: AssuranceLevel = "signed+nonce"
     assurance_exceptions: Dict[str, str] = {}  # protocol_id -> reason
     blob_dir: str = "blobs"  # immudb backend: the blob store under state_dir
+    # where this ledger is replayed before any merge writes: a locator, normally git:<clone> with a GitHub origin
+    backup: Optional[str] = Field(default_factory=lambda: _env("BACKUP") or None)
     appraiser_id: Optional[str] = None  # None: load or create under state_dir
 
 

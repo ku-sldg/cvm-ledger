@@ -186,3 +186,35 @@ def test_immudb_to_immudb_merge_by_locator(immudb_server, tmp_path):
     _m2, ap2, _ = attest(SynthClient(targets), site, cfg_site, FakeSummarizer(), proto)
     assert ap2.verdict.passed and ap2.golden_provenance[0].ref == f"blessing/{ref.bid}"
     assert sync(site, dst).records_written == 3 and len(dst.appraisals_of(_m2.bid)) == 1
+
+
+def test_an_immudb_ledger_backs_up_to_a_git_clone(immudb_server, tmp_path):
+    """Its own database: the shared one holds test records with blobs that never existed."""
+    import subprocess
+
+    from cvm_ledger.appraise import attest
+    from cvm_ledger.cvm import ProtocolDir
+    from cvm_ledger.ledger_git import GitLedger
+    from cvm_ledger.prov import bless
+    from cvm_ledger.runs import publish_measurement, run_measurement
+    from cvm_ledger.sync import backup
+    from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir
+
+    bare = tmp_path / "B.git"
+    subprocess.run(["git", "init", "--bare", "--quiet", str(bare)], check=True)
+    subprocess.run(["git", "clone", "--quiet", str(bare), str(tmp_path / "B")], check=True, capture_output=True)
+    cfg = LedgerConfig(host=immudb_server["host"], port=immudb_server["port"], db="backupsrc", user=immudb_server["user"],
+                       password=immudb_server["password"], state_dir=str(tmp_path / "state"), appraiser_id="ap-bk000000",
+                       verify_key_path="/nonexistent.pem", backup=f"git:{tmp_path / 'B'}")
+    ImmudbLedger.bootstrap(cfg)
+    ledger = ImmudbLedger(cfg)
+    proto = ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
+    targets = [("hashfile", "a_targ", {"filepath": "/a"})]
+    ref = publish_measurement(run_measurement(SynthClient(targets), proto), ledger, cfg)
+    bless(ledger, cfg, ref.bid, supersedes=[h.bundle_bid for h in ledger.blessing_heads("l1a")])
+    attest(SynthClient(targets), ledger, cfg, FakeSummarizer(), proto)
+    rep = backup(ledger, cfg)
+    assert rep.ok and rep.commit and rep.records_written == len(list(ledger.history()))
+    b = GitLedger(tmp_path / "B")
+    assert b.head_blessing("l1a").bundle_bid == ref.bid and b.verify_chain() == len(b)
+    assert backup(ledger, cfg).commit is None

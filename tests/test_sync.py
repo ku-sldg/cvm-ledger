@@ -138,12 +138,12 @@ def test_cli_push_and_pull(tmp_path, proto, monkeypatch, capsys):
     monkeypatch.setenv("CVM_LEDGER_IMMUDB_PASSWORD", "unused")
     monkeypatch.setattr(cli, "_client", lambda: SynthClient(TARGETS))
     monkeypatch.setattr(cli, "_summarizer", lambda: FakeSummarizer())
-    assert cli.main(["pull", str(tmp_path / "c"), "--protocol", "l1a"]) == 0
+    assert cli.main(["pull", str(tmp_path / "c"), "--protocol", "l1a", "--no-backup"]) == 0
     assert "2 of 2 transactions written, 2 records" in capsys.readouterr().out
     assert cli.main(["attest", proto.path]) == 0
     capsys.readouterr()
-    assert cli.main(["push", str(tmp_path / "c")]) == 0
+    assert cli.main(["push", str(tmp_path / "c"), "--no-backup"]) == 0
     out = capsys.readouterr().out
     assert "2 of 4 transactions written, 3 records, 2 already present" in out
     assert len(c.bundles("l1a")) == 3
-    assert cli.main(["push", "immudb:bad"]) == 2
+    assert cli.main(["push", "immudb:bad", "--no-backup"]) == 2

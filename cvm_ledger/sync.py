@@ -39,8 +39,8 @@ class SyncReport(BaseModel):
     def ok(self) -> bool:
         return self.stopped is None
 
-    def lines(self) -> List[str]:
-        out = [f"{self.source} -> {self.target}: {self.groups_written} of {self.groups_seen} transactions written, "
+    def lines(self, verb: str = "") -> List[str]:
+        out = [f"{verb + ' ' if verb else ''}{self.source} -> {self.target}: {self.groups_written} of {self.groups_seen} transactions written, "
                f"{self.records_written} records, {self.records_skipped} already present, {self.blobs_copied} blobs copied"]
         if self.commit:
             out.append(f"committed {self.commit[:12]}")
@@ -192,6 +192,31 @@ def _replay(source: Ledger, target: Ledger, include: Include) -> SyncReport:
         finally:
             if isinstance(target, FileLedger):
                 target.sync_from = None
+    return report
+
+
+# ── backup before a merge ────────────────────────────────────────────────────
+
+
+class BackupError(LedgerError):
+    pass
+
+
+def backup(ledger: Ledger, config: LedgerConfig) -> SyncReport:
+    """Replay the whole ledger into the configured backup and check that every
+    key arrived. Fails closed: no backup configured, a replay that stopped, or
+    a rejected push is an error, so a merge never starts on an unbacked ledger."""
+    if not config.backup:
+        raise BackupError("no backup configured: set CVM_LEDGER_BACKUP to a locator (git:<clone> recommended) or pass --no-backup")
+    target = open_locator(config.backup, config)
+    if target.db_name() == ledger.db_name() and isinstance(target, type(ledger)):
+        raise BackupError(f"backup {config.backup} is the ledger itself")
+    report = sync(ledger, target)
+    if report.stopped:
+        raise BackupError(f"backup to {config.backup} incomplete: {report.stopped}")
+    missing = [key for _tx, key, _rec in ledger.history() if not target.exists(key)]
+    if missing:
+        raise BackupError(f"backup to {config.backup} is missing {len(missing)} records, first {missing[0]}")
     return report
 
 

@@ -17,7 +17,7 @@ from .ledger_immudb import open_ledger
 from .prov import bless, show
 from .runs import publish_measurement, run_measurement
 from .summarizer import Component, VerifiedSummarizer, overall
-from .sync import everything, open_locator, references, sync
+from .sync import backup, everything, open_locator, references, sync
 
 EXIT_OK, EXIT_FAILED_VERDICT, EXIT_ERROR = 0, 1, 2
 
@@ -105,22 +105,39 @@ def cmd_attest(args) -> int:
     return print_verdict(components)
 
 
-def _report(report) -> int:
-    for line in report.lines():
+def _report(report, verb: str = "") -> int:
+    for line in report.lines(verb):
         print(line)
     return EXIT_OK if report.ok else EXIT_ERROR
 
 
+def _backed_up(ledger, config, args) -> None:
+    """The convention: this host's ledger is replayed to its backup before a merge writes anywhere."""
+    if getattr(args, "no_backup", False):
+        return
+    for line in backup(ledger, config).lines("backup"):
+        print(line)
+
+
+def cmd_backup(args) -> int:
+    config = LedgerConfig()
+    return _report(backup(open_ledger(config), config), "backup")
+
+
 def cmd_push(args) -> int:
     config = LedgerConfig()
-    return _report(sync(open_ledger(config), open_locator(args.ledger, config)))
+    mine = open_ledger(config)
+    _backed_up(mine, config, args)
+    return _report(sync(mine, open_locator(args.ledger, config)))
 
 
 def cmd_pull(args) -> int:
     config = LedgerConfig()
+    mine = open_ledger(config)
+    _backed_up(mine, config, args)
     source = open_locator(args.ledger, config)
     include = references(source, args.protocol) if args.protocol else everything
-    return _report(sync(source, open_ledger(config), include))
+    return _report(sync(source, mine, include))
 
 
 def cmd_show(args) -> int:
@@ -170,14 +187,20 @@ def build_parser() -> argparse.ArgumentParser:
     at.set_defaults(fn=cmd_attest)
 
     loc = "a directory, immudb://user@host:port/db, or git:<clone path>"
-    pu = sub.add_parser("push", help="replay this ledger into another, blobs included")
+    nb = dict(action="store_true", help="skip the backup of this ledger that otherwise precedes the merge")
+    pu = sub.add_parser("push", help="back up this ledger, then replay it into another, blobs included")
     pu.add_argument("ledger", help=loc)
+    pu.add_argument("--no-backup", **nb)
     pu.set_defaults(fn=cmd_push)
 
-    pl = sub.add_parser("pull", help="replay another ledger into this one: the named protocols' references, or everything")
+    pl = sub.add_parser("pull", help="back up this ledger, then replay another into it: the named protocols' references, or everything")
     pl.add_argument("ledger", help=loc)
     pl.add_argument("--protocol", nargs="*", metavar="ID", help="take only these protocols' blessing chains and bundles")
+    pl.add_argument("--no-backup", **nb)
     pl.set_defaults(fn=cmd_pull)
+
+    bk = sub.add_parser("backup", help="replay this ledger into CVM_LEDGER_BACKUP and check every record arrived")
+    bk.set_defaults(fn=cmd_backup)
 
     s = sub.add_parser("show", help="print a bundle's record, verdict and provenance view")
     s.add_argument("bid")

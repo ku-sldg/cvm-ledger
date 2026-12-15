@@ -19,14 +19,22 @@ cvm-ledger provision <protocol-dir> [--note ...]
 cvm-ledger appraise  <bid> [--against <bid>|blessing/<bid>] [--no-publish [-o <bundle-dir>]]
 cvm-ledger attest    <protocol-dir> [--against ...]
 cvm-ledger show      <bid>
-cvm-ledger push      <ledger>
-cvm-ledger pull      <ledger> [--protocol <id>...]
+cvm-ledger push      <ledger> [--no-backup]
+cvm-ledger pull      <ledger> [--protocol <id>...] [--no-backup]
+cvm-ledger backup
 ```
 
 A ledger is named by a locator: a directory (file backend), `immudb://user@host:port/db`,
 or `git:<clone path>` (a file ledger kept in a git clone; `push` commits and
 pushes, `pull` fast-forwards first). `push` replays this ledger into the other;
 `pull` takes the named protocols' blessing chains and bundles, or everything.
+
+Before `push` or `pull` writes anywhere, this host's ledger is replayed in
+full into `CVM_LEDGER_BACKUP`, a locator, normally `git:<clone>` whose origin
+is a private GitHub repository, and the merge starts only once every record
+is there and the push has landed. With no backup configured the command
+refuses; `--no-backup` skips the step explicitly. `backup` runs the same
+replay on its own. One backup repository per host.
 
 Exit codes: 0 pass, 1 a failing verdict, 2 an error or refusal.
 

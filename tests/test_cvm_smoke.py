@@ -130,6 +130,8 @@ def test_scenario_three_sites_and_a_git_remote(env, tmp_path, monkeypatch, capsy
         monkeypatch.setenv("CVM_LEDGER_STATE_DIR", str(tmp_path / f"{name}-state"))
 
     def run(*argv):
+        if argv[0] in ("push", "pull"):
+            argv = (*argv, "--no-backup")  # the backup convention has its own tests
         code = main(list(argv))
         out = capsys.readouterr()
         return code, out.out.strip().splitlines(), out.err
