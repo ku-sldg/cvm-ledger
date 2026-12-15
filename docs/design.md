@@ -28,6 +28,8 @@ cvm-ledger appraise  <bid | bundle-dir> [--against <bid>] [--no-publish [-o <bun
 cvm-ledger attest    <protocol-dir> [--against <bid>] [--no-publish [-o <bundle-dir>]]
 cvm-ledger provision <protocol-dir>
 cvm-ledger show      <bid>
+cvm-ledger push      <ledger>                      (section 12)
+cvm-ledger pull      <ledger> [--protocol <id>...]  (section 12)
 ```
 
 | Verb | Act | Ledger writes |
@@ -38,7 +40,9 @@ cvm-ledger show      <bid>
 | `appraise` | judge a bundle against the reference; print per-key verdicts | `bundle/<abid>`, `judged_by/<bid>/<abid>`, one transaction |
 | `attest` | `measure` then `appraise`; measurement published first so a failed appraisal leaves it with `error` set | both |
 | `provision` | `measure` then `bless`; no guard on tree or commit | both |
-| `show` | print the record, its verdict if an appraisal, and its provenance view | none |
+| `show` | print the record, its verdict if an appraisal, its provenance view, and any `nonce_reuse` incidents against it | none |
+| `push` | replay this ledger's history into another ledger, blobs included | in the target |
+| `pull` | replay the named protocols' blessing chains and their bundles from another ledger into this one; everything with no `--protocol` | `blessing/`, `bundle/`, `nonce_reuse/` |
 
 Flags. `--no-publish` on `measure`, `appraise`, `attest` only: write nothing
 to the ledger; `provision --no-publish` is refused. `-o <bundle-dir>` names
@@ -52,8 +56,10 @@ Exit codes: 0 done (for `appraise`/`attest`: every target passed); 1 at
 least one target refused; 2 the act could not be performed (CVM error, no
 reference, unknown or duplicate bid, ledger unreachable, invalid directory).
 
-Reference selection: `--against`, else the latest `blessing` of the judged
-bundle's protocol, else refuse. There is no auto-reference fallback.
+Reference selection: `--against`, else the head of the protocol's blessing
+chain (section 12), else refuse. A forked chain or a reference with a
+`nonce_reuse` incident against it is refused. There is no auto-reference
+fallback.
 
 Signing: decided by which `sig` ASP is installed in the ASP directory, and
 recorded as the verifying key's fingerprint (`committer_fp`). A laptop with
@@ -135,11 +141,13 @@ transactions in order through the same write path and copying `blobs/`.
 ## 5. Ledger schema v1
 
 `schema: "cvm-ledger/v1"`. Records `bundle/<bid>`, `blessing/<bid>`,
-`judged_by/<bid>/<abid>`. The envelope and bundle fields are pybb-ledger
-v4's with these changes: `pybb_version` becomes `tool_version`; role is
-`measurement | appraisal`; `shape` and `provision` are removed; `mirror` and
-`restore` records are not written. Fresh database; existing pybb fixtures
-and recordings are re-recorded, not migrated.
+`judged_by/<bid>/<abid>`, `nonce_reuse/<bid>/<rawev_sha256>`. The envelope
+and bundle fields are pybb-ledger v4's with these changes: `pybb_version`
+becomes `tool_version`; role is `measurement | appraisal`; `shape` and
+`provision` are removed; `mirror` and `restore` records are not written.
+Added 2026-12-15 (section 12): `blessing.supersedes`, a list of the bundle
+bids whose blessings this one replaces; and the `nonce_reuse` record. Fresh
+database; existing fixtures and recordings are re-recorded, not migrated.
 
 ## 6. Carve-out: module map
 
@@ -218,7 +226,10 @@ show      <abid2>           -> verdict and prov view
   takes a bid only.
 - `show` printer format, including any lifecycle-json-schema output.
 - A `request` verb emitting request files for a Python-free attester.
-- A `mirror` verb for the git evidence repository.
+- Whether to require a ledger always and drop every `--no-publish`, with the
+  file backend as the zero-infrastructure default (discussed 2026-12-15).
+- A `verify <bundle-dir>` verb: re-check an appraisal bundle offline against
+  its judged and reference bundles (binding, goldens used, summarizer).
 
 ## 11. Risks
 
@@ -227,9 +238,117 @@ show      <abid2>           -> verdict and prov view
   `goldenbytes_appr` do; any appraiser that reads a golden from a file or
   from `asp_args` another way will need the reference slot written there
   instead. Checked in step 3 against the ASPs the isolette tiers use.
-- The `blessing` record today is per writer. "Latest blessing of the
-  protocol" must say whether it means this writer's or any writer's. Default:
-  any writer's, since the blessing key is the installation's.
+- "Latest blessing" was transaction order, which a merge does not preserve.
+  Resolved by the blessing chain of section 12.
 - Re-recording fixtures needs the `ledger-asps` asp-libs branch and CVM
   `feature/copland-provenance` or their merged successors; pin them in the
   README when step 2 lands.
+
+## 12. Sync between ledgers (decided 2026-12-15)
+
+A ledger is an ordered history of transactions over content-keyed, immutable
+records, plus a blob store. Three backends implement that interface: `file`
+(section 3), `immudb`, and `git`. One operation moves records between any
+two of them.
+
+### The git backend
+
+`GitLedger` is a `FileLedger` whose directory is a clone: `ledger.jsonl` and
+`blobs/` are what is committed. A sync does `git pull --ff-only` before
+reading and one commit plus `git push` after writing, so each push is one
+reviewable commit and `git log` is the push history. No records-as-files
+tree and no `mirror` record: the chain is the witness. Each journal line
+written by a sync carries `from: {db, tx_first, tx_last, head}` naming the
+source and the transactions it replayed. The repository is private: packages
+may carry raw model bytes.
+
+### Sync
+
+`sync(source, target, filter)` walks the source history in order, groups
+entries by source transaction, and writes each group the target lacks as one
+target transaction, through `commit_bundles` and `commit_blessing`, after
+copying the blobs the records point at into the target's store. Rules:
+
+- A key already in the target with identical bytes is skipped.
+- A `bundle/` key already in the target with different bytes records a
+  `nonce_reuse` incident in the target and aborts. Any other key with
+  different bytes aborts without a record: it cannot happen with honest
+  content-derived keys.
+- A group whose dependencies the target lacks (an appraisal's judged bundle
+  or reference, a blessing's bundle or the blessings it supersedes) aborts
+  naming what is missing. The operator pushes that source first. No deferred
+  queue, no reordering.
+- The target assigns its own transaction numbers. Relative order from one
+  source is preserved; order between sources is arrival order, which is why
+  nothing may depend on transaction order for meaning.
+
+Sync is restartable at any point by the first rule. `push <ledger>` is
+`sync(this, other, everything)`; `pull <ledger>` is `sync(other, this,
+references)`, where references are the blessing chain heads of the named
+protocols with the bundles they bless, their blobs, and any `nonce_reuse`
+incidents against those bundles. `pull` with no `--protocol` takes
+everything: the restore path.
+
+A ledger is named by a locator: a directory (`file`), `immudb://user@host:port/db`
+(password from the configured secret), or `git:<clone path>`.
+
+### The blessing chain
+
+A blessing names the blessings it replaces: `supersedes: [<bundle bid>...]`.
+The reference for a protocol is the chain head, the blessing no other
+blessing supersedes. Two heads is a fork: `appraise` refuses until an
+operator blesses a bundle superseding both. `bless` supersedes the current
+head by default, takes `--supersedes <bid>...` to resolve a fork, and refuses
+to supersede a blessing that is already superseded. `commit_blessing` requires
+every superseded blessing to be in the ledger, so a chain never arrives out
+of order. Transaction order no longer carries meaning for blessings.
+
+### The nonce-reuse incident
+
+An honest collision of two 32-byte CSPRNG nonces does not happen. A repeated
+nonce is either the same package twice (identical bytes: nothing happened)
+or a different package under a nonce already used: a broken nonce source (a
+cloned VM, a seeded or stubbed ASP, the wrong binary) or a replay. The bundle
+keyspace keeps one package per nonce, first writer wins, and the second
+package is never a bundle under any key. The event is recorded instead:
+
+    nonce_reuse/<bid>/<rawev_sha256 of the incoming package>
+      bid, protocol_id, role          the clashing key and what the incoming package claimed to be
+      existing: {response_sha256, rawev_sha256, protocol_id, appraiser_id, committer_fp}
+      incoming: {response_sha256, rawev_sha256, protocol_id, blob}
+      envelope                        who observed the clash and when
+
+The incoming package is archived in the blob store for forensics. The record
+depends on `bundle/<bid>` existing. `publish` and `attest` exit 2 naming the
+incident key and saying the nonce source on this host is suspect; sync
+records it in the target and aborts. First writer wins is a storage rule,
+not a verdict: the first package may be the attacker's, and the ledger keeps
+both so the operator can decide. A bundle with an incident against it is
+refused as a reference, and `show` prints its incidents.
+
+### Build order
+
+1. `nonce_reuse`: the record, the distinction in `commit_bundles`, `show`,
+   reference refusal.
+2. The blessing chain: `supersedes`, head and fork logic, `bless --supersedes`,
+   fixtures re-recorded.
+3. `sync.py` with the file and immudb backends; `push`, `pull`, locators.
+4. `GitLedger`.
+
+### Scenario
+
+Admin workstation C runs a local immudb; build host A and CI runner B run
+file ledgers; R is a private GitHub repository.
+
+1. C: `provision` on the known-good tree; `push git:R`.
+2. A: `pull git:R --protocol P`; `attest`. B likewise.
+3. A, B: `push immudb://…C/…`, or carry the directory to C and push from it.
+4. C: `push git:R`. One commit.
+5. C blesses a new reference, superseding the head; pushes. A's next `pull`
+   moves its head; A's older appraisals still name the reference they used.
+6. A fresh machine: `pull git:R` with no protocol, into a new immudb.
+
+Trust properties and assumptions of this flow are analysed separately once
+the mechanism is settled: the writer identity in each record versus the
+identity of whoever pushed it, a central ledger accepting bundles it has not
+itself appraised, and who may advance a blessing chain.
