@@ -141,3 +141,48 @@ def test_a_file_ledger_merges_into_immudb_and_back(ledger, tmp_path):
     other = FileLedger(tmp_path / "other")
     rep = sync(ledger, other, references(ledger, ["l1a"]))
     assert rep.ok and other.head_blessing("l1a").bundle_bid == ref.bid and fetch_package(other, ref.bid)[1][0]["RawEv"]
+
+
+def test_immudb_to_immudb_merge_by_locator(immudb_server, tmp_path):
+    """Two databases on the server: a site's immudb replayed into the central
+    one through locators, then out to a file ledger that can appraise."""
+    from cvm_ledger.appraise import attest
+    from cvm_ledger.cvm import ProtocolDir
+    from cvm_ledger.ledger import FileLedger
+    from cvm_ledger.prov import bless
+    from cvm_ledger.runs import fetch_package, publish_measurement, run_measurement
+    from cvm_ledger.sync import open_locator, references, sync
+    from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir
+
+    host, port, user, pw = immudb_server["host"], immudb_server["port"], immudb_server["user"], immudb_server["password"]
+    for db in ("mergesrc", "mergedst"):  # the fixture's user is granted on both
+        ImmudbLedger.bootstrap(LedgerConfig(host=host, port=port, db=db, user=user, password=pw))
+    base = LedgerConfig(host=host, port=port, db="unused", user=user, password=pw, state_dir=str(tmp_path / "state"),
+                        appraiser_id="ap-src00000", verify_key_path="/nonexistent.pem")
+    src = open_locator(f"immudb://{user}@{host}:{port}/mergesrc", base)
+    dst = open_locator(f"immudb://{user}@{host}:{port}/mergedst", base.model_copy(update={"state_dir": str(tmp_path / "state-dst")}))
+    assert isinstance(src, ImmudbLedger) and src.db_name() == "mergesrc" and dst.db_name() == "mergedst"
+
+    targets = [("hashfile", "a_targ", {"filepath": "/a"})]
+    proto = ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
+    ref = publish_measurement(run_measurement(SynthClient(targets), proto), src, base)
+    bless(src, base, ref.bid, note="site reference")
+    m, ap, _ = attest(SynthClient(targets), src, base, FakeSummarizer(), proto)
+    assert src.state()["tx_id"] >= 4
+
+    rep = sync(src, dst)
+    assert rep.ok and rep.groups_written == 4 and rep.records_written == 5 and rep.blobs_copied > 0
+    assert dst.get(m.bid) == m and dst.get(ap.bid) == ap and dst.appraisals_of(m.bid) == [ap]
+    assert dst.head_blessing("l1a").bundle_bid == ref.bid and dst.blessing_of(ref.bid).note == "site reference"
+    assert fetch_package(dst, ap.bid)[1][0]["RawEv"]  # the appraisal package came with it
+    assert dst.tx_of(f"bundle/{ref.bid}") < dst.tx_of(f"bundle/{ap.bid}")  # source order kept
+    rep = sync(src, dst)
+    assert rep.ok and rep.groups_written == 0 and rep.records_skipped == 5
+    # the central database then serves a site that only needs the reference
+    site = FileLedger(tmp_path / "site")
+    rep = sync(dst, site, references(dst, ["l1a"]))
+    assert rep.ok and rep.records_written == 2 and site.head_blessing("l1a").bundle_bid == ref.bid
+    cfg_site = base.model_copy(update={"appraiser_id": "ap-site00000"})
+    _m2, ap2, _ = attest(SynthClient(targets), site, cfg_site, FakeSummarizer(), proto)
+    assert ap2.verdict.passed and ap2.golden_provenance[0].ref == f"blessing/{ref.bid}"
+    assert sync(site, dst).records_written == 3 and len(dst.appraisals_of(_m2.bid)) == 1

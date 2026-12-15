@@ -166,8 +166,8 @@ def _replay(source: Ledger, target: Ledger, include: Include) -> SyncReport:
             existing = target.get_record(key)
             if existing is None:
                 needed.append(rec)
-            elif existing.canonical() == rec.canonical():
-                report.records_skipped += 1
+            elif isinstance(rec, JudgedByRecord) or existing.canonical() == rec.canonical():
+                report.records_skipped += 1  # pointers are the target's own derivation: present is enough
             elif isinstance(rec, BundleRecord):
                 needed.append(rec)  # commit_bundles records the incident and refuses
             else:

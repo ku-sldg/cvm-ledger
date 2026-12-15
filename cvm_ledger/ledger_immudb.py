@@ -135,6 +135,13 @@ class ImmudbLedger(Ledger):
             from immudb.grpc import schema_pb2
 
             admin.changePermission(schema_pb2.GRANT, config.user, config.db, ReadWrite)
+        # immudb 1.11: changePermission resets the user's SQL privileges on its other databases; restore them all
+        for u in admin.listUsers().userlist.users:
+            if u.user.decode() == config.user:
+                for p in u.permissions:
+                    if p.permission >= ReadWrite:
+                        admin.useDatabase(p.database.encode())
+                        admin.sqlExec(f"GRANT ALL PRIVILEGES ON DATABASE {p.database} TO USER {config.user}")
         admin.logout()
 
     # -- SQL mirror -----------------------------------------------------------
