@@ -36,6 +36,13 @@ is there and the push has landed. With no backup configured the command
 refuses; `--no-backup` skips the step explicitly. `backup` runs the same
 replay on its own. One backup repository per host.
 
+A merged record must describe its package: the receiving ledger lays the
+archived package out and refuses a record whose nonce, bid, hashes,
+signature or role disagree, and re-reads a pushed appraisal's verdict with
+its own summarizer. A measurement that arrives by merge is then appraised
+by the receiving host's own CVM against its own reference, so a ledger's
+verdicts are its own; the pusher's appraisal is kept as the pusher's claim.
+
 Exit codes: 0 pass, 1 a failing verdict, 2 an error or refusal.
 
 ```bash

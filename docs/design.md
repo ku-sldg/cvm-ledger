@@ -314,6 +314,39 @@ is a ledger like any other, so several hosts could share one, but a nonce
 reused between two hosts would then stop one host's backup: one repository
 per host.
 
+### Ingest (decided and built 2026-12-15)
+
+A record arriving by merge is checked against its own archived package and
+then judged by the receiving host, with the machinery that already exists:
+
+- **Describe.** The package laid out against its archived session gives the
+  nonce, bid, RawEv hash and count, response hash, signature and role (a
+  `hashevidence` span). Each must equal the record's field; for an appraisal
+  the binding must equal the judged bundle's RawEv hash and the judged bundle
+  must be a measurement in the target (or in the same source transaction).
+  The bid is the key, so this layout was unavoidable; it is one function.
+- **Re-read.** A pushed appraisal's verdict and components are re-read by
+  the receiving host's summarizer, so the `verdict` field is the summarizer's
+  and not the pusher's.
+- **Appraise.** Every measurement that arrived is appraised by the receiving
+  host's own CVM against its own chain head, after the whole replay, under
+  the host's own appraiser id: `attest`'s second half with the merged package
+  as input. `sig_appr`, the companion appraisers and `hashevidence` do the
+  verification that a Python re-derivation would have had to copy. Skipped
+  when the protocol has no reference, when the bundle is the reference, and
+  when this host's appraiser already judged it (a push of one's own attest).
+  A forked chain or a CVM error stops the report; `appraise <bid>` is the
+  manual recovery.
+
+A ledger's verdicts are its own: sites attest, the receiving ledger
+appraises, and a site's appraisal is evidence of what the site saw, not what
+anyone relies on. Backups copy blind (`check=False`): they are a faithful
+copy of a ledger that has already judged its contents. The earlier plan of a
+twelve-check Python verifier with a key-and-summarizer policy (section 13's
+first gap) is superseded by this; its one residue is that the receiving host
+must be a CVM host with the ASPs and the summarizer, which the admin machine
+is.
+
 ### The blessing chain
 
 A blessing names the blessings it replaces: `supersedes: [<bundle bid>...]`.
@@ -356,6 +389,7 @@ refused as a reference, and `show` prints its incidents.
 3. `sync.py` with the file and immudb backends; `push`, `pull`, locators.
 4. `GitLedger`. The scenario below runs on the real CVM as a smoke test.
 5. Backup before a merge: `backup()`, the `backup` verb, `--no-backup`.
+6. Ingest: `check_bundle`, `Ingest`, local appraisal of merged measurements.
 
 ### Scenario
 
@@ -461,13 +495,11 @@ fingerprint of whatever public key path the writer configured.
   signature, a wrong role or protocol. The record validator checks only that
   the bid hashes the stated nonce. Appraisal would catch the mismatch for
   that one bundle, but `show`, the chain head, and `pull` trust the record.
-  *Mitigation, cheap and decided:* sync re-describes every bundle's package
-  on arrival and refuses a record whose derived bid, RawEv hash, response
-  hash, signature presence or role disagree, and for an appraisal checks
-  that every golden in the
-  archived request equals the stated reference's slot for that target (the
-  golden audit pybb had, not yet ported). Then a pushed record is a claim
-  the target has checked, not one it repeats.
+  *Closed 2026-12-15 (section 12, Ingest):* a merged record must describe
+  its package, pushed verdicts are re-read, and every merged measurement is
+  appraised by the receiving host's own CVM. The golden audit became
+  unnecessary: the target no longer relies on a pushed appraisal's goldens,
+  it makes its own appraisal against its own reference.
 - **The evidence type is unsigned.** Target labels (`asp_targid`) live in the
   EvidenceT, which the signature does not cover. Relabelling cannot forge a
   pass, since every slot must still equal the golden of the label it

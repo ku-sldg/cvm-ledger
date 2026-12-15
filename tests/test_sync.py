@@ -147,3 +147,75 @@ def test_cli_push_and_pull(tmp_path, proto, monkeypatch, capsys):
     assert "2 of 4 transactions written, 3 records, 2 already present" in out
     assert len(c.bundles("l1a")) == 3
     assert cli.main(["push", "immudb:bad", "--no-backup"]) == 2
+
+
+# ── ingest ───────────────────────────────────────────────────────────────────
+
+from cvm_ledger.sync import Ingest, check_bundle
+
+
+def test_pull_with_ingest_appraises_merged_measurements_with_the_hosts_own_cvm(tmp_path, proto):
+    cfg_c, c = site(tmp_path, "c", "ap-cccccccc")
+    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto), c, cfg_c)
+    bless(c, cfg_c, ref.bid)
+    cfg_a, a = site(tmp_path, "a", "ap-aaaaaaaa")
+    assert sync(c, a, references(c, ["l1a"]), ingest=Ingest(SynthClient(TARGETS), FakeSummarizer(), cfg_a)).appraised == 0
+    m, ap, _ = attest(SynthClient(TARGETS), a, cfg_a, FakeSummarizer(), proto)
+    # C's CVM sees a_targ differently from A's: C's own verdict fails where A's passed
+    rep = sync(a, c, ingest=Ingest(SynthClient(TARGETS, drift={"a_targ"}), FakeSummarizer(), cfg_c))
+    assert rep.ok and rep.appraised == 1 and rep.appraisals_failed == 1
+    assert f"appraised 1 merged measurements locally, 1 failed" in rep.lines()
+    js = c.appraisals_of(m.bid)
+    assert [j.appraiser_id for j in js] == ["ap-aaaaaaaa", "ap-cccccccc"] and js[0] == ap
+    assert js[0].verdict.passed and not js[1].verdict.passed and js[1].verdict.failing[0].targ_id == "a_targ"
+    assert js[1].golden_provenance[0].ref == f"blessing/{ref.bid}"
+    # again: nothing new to merge, nothing to appraise
+    rep = sync(a, c, ingest=Ingest(SynthClient(TARGETS), FakeSummarizer(), cfg_c))
+    assert rep.groups_written == 0 and rep.appraised == 0
+    # a measurement whose pusher's appraisal is this host's own is not judged twice (push from a to its own backup-like peer)
+    cfg_d, d = site(tmp_path, "d", "ap-aaaaaaaa")
+    assert sync(a, d, ingest=Ingest(SynthClient(TARGETS), FakeSummarizer(), cfg_d)).appraised == 0
+    # no reference on the receiving side: stored, not judged
+    cfg_e, e = site(tmp_path, "e", "ap-eeeeeeee")
+    rep = sync(a, e, lambda k, r: k.startswith("bundle/") and r.role == "measurement",
+               ingest=Ingest(SynthClient(TARGETS), FakeSummarizer(), cfg_e))
+    assert rep.ok and rep.appraised == 0 and len(e) == 2
+
+
+def test_check_bundle_refuses_a_record_that_does_not_describe_its_package(tmp_path, proto):
+    cfg, a = site(tmp_path, "a")
+    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto), a, cfg)
+    bless(a, cfg, ref.bid)
+    m, ap, _ = attest(SynthClient(TARGETS), a, cfg, FakeSummarizer(), proto)
+    lookup = lambda bid: a.get(bid) if a.exists(f"bundle/{bid}") else None
+    check_bundle(m, a, lookup)
+    check_bundle(ap, a, lookup, FakeSummarizer())
+    for field, value, what in (("rawev_sha256", "0" * 64, "rawev_sha256"), ("rawev_count", 1, "rawev_count"),
+                               ("response_sha256", "0" * 64, "response_sha256"), ("role", "appraisal", "not an appraisal package")):
+        lie = m.model_copy(update={field: value})
+        with pytest.raises(LedgerError, match=what):
+            check_bundle(lie, a, lookup)
+    with pytest.raises(LedgerError, match="rawev hash"):  # pointed at the wrong measurement
+        check_bundle(ap.model_copy(update={"inputs": [ap.inputs[0].model_copy(update={"bid": ref.bid})]}), a, lookup)
+    passed_lie = ap.model_copy(update={"verdict": ap.verdict.model_copy(update={"passed": False})})
+    check_bundle(passed_lie, a, lookup)  # without a summarizer the verdict is not read
+    with pytest.raises(LedgerError, match="verdict is not what the summarizer reads"):
+        check_bundle(passed_lie, a, lookup, FakeSummarizer())
+
+
+def test_sync_stops_on_a_record_that_lies_about_its_package(tmp_path, proto):
+    """A source whose chain is intact but whose record was built to lie: emulate by
+    writing a forged record through the file ledger's own commit path."""
+    import json
+    cfg, a = site(tmp_path, "a")
+    m = publish_measurement(run_measurement(SynthClient(TARGETS), proto), a, cfg)
+    _cfg, forged = site(tmp_path, "forged")
+    lie = m.model_copy(update={"rawev_sha256": "f" * 64})
+    forged.blobs.put(a.blobs.get(m.blob), m.blob.encoding)
+    for ref in m.request.blobs():
+        forged.blobs.put(a.blobs.get(ref), ref.encoding)
+    forged._write_batch([lie])
+    _cfg, c = site(tmp_path, "c")
+    rep = sync(forged, c)
+    assert not rep.ok and "does not describe its package: rawev_sha256" in rep.stopped and len(c) == 0
+    assert sync(forged, c, check=False).ok and len(c) == 1  # a blind copy, as a backup is

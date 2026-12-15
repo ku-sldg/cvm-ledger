@@ -87,7 +87,7 @@ def test_a_rejected_push_says_to_rerun(tmp_path, remote):
     ra, rb = GitLedger(clone(remote, tmp_path / "R-a")), GitLedger(clone(remote, tmp_path / "R-b"))
     rb.refresh()
     assert sync(a, ra).ok  # R moves after rb refreshed and before it pushes
-    assert _replay(b, rb, everything).ok
+    assert _replay(b, rb, everything, True)[0].ok
     with pytest.raises(LedgerError, match="rerun the sync"):
         rb.commit_and_push("late")
     with pytest.raises(LedgerError, match="pull"):  # the local commit cannot fast-forward over R's

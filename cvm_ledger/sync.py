@@ -8,6 +8,12 @@ A key already present with identical bytes is skipped; a bundle key present
 with different bytes records a `nonce_reuse` incident in the target and
 stops; a group whose dependencies the target lacks stops naming them. The
 target assigns its own transaction numbers. Restartable at any point.
+
+Ingest: a bundle record must describe its archived package (the layout gives
+the nonce, bid, hashes, signature and role; the summarizer re-reads a pushed
+verdict), and a measurement that arrives by merge is appraised by the
+receiving host's own CVM against its own reference. A ledger's verdicts are
+its own; a pushed appraisal is kept as the pusher's claim.
 """
 
 from __future__ import annotations
@@ -17,9 +23,12 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from pydantic import BaseModel
 
-from .common import AlreadyPublishedError, DuplicateNonceError, LedgerError, NonceReuseError
+from .common import APPRAISER_NONCE_TARGID, AlreadyPublishedError, DuplicateNonceError, EvidenceLayoutError, LedgerError, NonceReuseError, canonical_json
 from .config import LedgerConfig
-from .ledger import BlessingRecord, BlobRef, BundleRecord, FileLedger, JudgedByRecord, Ledger, NonceReuseRecord, key_for
+from .cvm import CvmClient
+from .ledger import (BlessingRecord, BlobRef, BundleRecord, EvidenceLayoutError as _ELE, FileLedger, JudgedByRecord, Ledger,
+                     NonceReuseRecord, describe_package, key_for)
+from .summarizer import Summarizer, overall
 
 Include = Callable[[str, Any], bool]
 
@@ -32,6 +41,8 @@ class SyncReport(BaseModel):
     records_written: int = 0
     records_skipped: int = 0
     blobs_copied: int = 0
+    appraised: int = 0  # merged measurements the target appraised with its own CVM
+    appraisals_failed: int = 0  # of those, failing verdicts
     stopped: Optional[str] = None  # why the replay stopped short, if it did
     commit: Optional[str] = None  # the git target's commit, when it is one
 
@@ -42,6 +53,8 @@ class SyncReport(BaseModel):
     def lines(self, verb: str = "") -> List[str]:
         out = [f"{verb + ' ' if verb else ''}{self.source} -> {self.target}: {self.groups_written} of {self.groups_seen} transactions written, "
                f"{self.records_written} records, {self.records_skipped} already present, {self.blobs_copied} blobs copied"]
+        if self.appraised:
+            out.append(f"appraised {self.appraised} merged measurements locally, {self.appraisals_failed} failed")
         if self.commit:
             out.append(f"committed {self.commit[:12]}")
         if self.stopped:
@@ -76,6 +89,88 @@ def copy_blobs(source: Ledger, target: Ledger, refs: List[BlobRef]) -> int:
             raise LedgerError(f"blob {ref.blob_sha256} hashed to {put.blob_sha256} on copy")
         copied += 1
     return copied
+
+
+# ── ingest: a record must describe its package ───────────────────────────────
+
+
+class Ingest:
+    """What the receiving host brings to a merge: its CVM, its summarizer, its identity."""
+
+    def __init__(self, client: CvmClient, summarizer: Summarizer, config: LedgerConfig):
+        self.client, self.summarizer, self.config = client, summarizer, config
+
+
+Lookup = Callable[[str], Optional[BundleRecord]]
+
+
+def check_bundle(rec: BundleRecord, ledger: Ledger, lookup: Lookup, summarizer: Optional[Summarizer] = None) -> None:
+    """Refuse a record whose archived package does not give its fields. With a
+    summarizer, a pushed appraisal's verdict is re-read rather than believed."""
+    from .appraise import appraisal_branch
+
+    def bad(what: str) -> LedgerError:
+        return LedgerError(f"bundle {rec.bid[:16]}… does not describe its package: {what}")
+
+    payload = ledger.blobs.package(rec)
+    session = ledger.blobs.request_input(rec, "session")
+    if payload is None or not isinstance(session, dict):
+        raise bad("package or session not in the blob store")
+    try:
+        targid = APPRAISER_NONCE_TARGID if rec.role == "appraisal" else None
+        desc = describe_package(payload, session, **({"nonce_targid": targid} if targid else {}))
+    except _ELE as e:
+        raise bad(str(e)) from e
+    if desc.span_for("hashevidence") is not None and rec.role != "appraisal":
+        raise bad("an appraisal package recorded as a measurement")
+    if desc.span_for("hashevidence") is None and rec.role == "appraisal":
+        raise bad("no hashevidence span: not an appraisal package")
+    for name, got, want in (("bid", desc.bid, rec.bid), ("nonce", desc.nonce_b64, rec.nonce.b64),
+                            ("nonce asp", desc.nonce.asp if desc.nonce else None, rec.nonce.asp),
+                            ("rawev_sha256", desc.rawev_sha256, rec.rawev_sha256), ("rawev_count", desc.rawev_count, rec.rawev_count),
+                            ("response_sha256", desc.response_sha256, rec.response_sha256), ("signature", desc.signature, rec.signature)):
+        if got != want:
+            raise bad(f"{name} is {got!r} in the package, {want!r} on the record")
+    if rec.role != "appraisal":
+        return
+    judged = lookup(rec.inputs[0].bid)
+    if judged is None or judged.role != "measurement":
+        raise bad(f"judged bundle {rec.inputs[0].bid[:16]}… is not a measurement in the ledger")
+    branch, binding = appraisal_branch(payload, session)
+    if binding != judged.rawev_sha256 or binding != rec.inputs[0].binding_hash:
+        raise bad("the hashevidence binding is not the judged bundle's rawev hash")
+    if summarizer is None:
+        return
+    comps = summarizer.summarize(branch, session)
+    v = rec.verdict
+    if v.passed != overall(comps) or v.components_total != len(comps) or \
+            [(f.targ_id, f.appr_asp) for f in v.failing] != [(c.targ_id, c.appr_asp) for c in comps if not c.passed]:
+        raise bad("the verdict is not what the summarizer reads from the package")
+    comp_json = canonical_json([c.model_dump(mode="json") for c in comps])
+    if v.components_blob is not None and ledger.blobs.get(v.components_blob) != comp_json:
+        raise bad("the components blob is not the summarizer's reading")
+
+
+def appraise_locally(target: Ledger, bundles: List[BundleRecord], ingest: Ingest, report: "SyncReport") -> None:
+    """The receiving host's own verdict on each merged measurement, against its
+    own chain head. Skipped for the head itself, for a protocol with no
+    reference, and when this host's appraiser already judged the bundle."""
+    from .appraise import appraise
+    from .config import load_appraiser_id
+
+    me = ingest.config.appraiser_id or load_appraiser_id(ingest.config.state_dir)
+    for rec in bundles:
+        if rec.role != "measurement":
+            continue
+        head = target.head_blessing(rec.protocol_id)  # raises on a fork: the host cannot say what the reference is
+        if head is None or head.bundle_bid == rec.bid:
+            continue
+        if any(a.appraiser_id == me for a in target.appraisals_of(rec.bid)):
+            continue
+        _arec, comps = appraise(ingest.client, target, ingest.config, ingest.summarizer, rec.bid)
+        report.appraised += 1
+        if not overall(comps):
+            report.appraisals_failed += 1
 
 
 # ── the replay ───────────────────────────────────────────────────────────────
@@ -138,13 +233,21 @@ def write_group(target: Ledger, records: List[Any]) -> int:
     return written
 
 
-def sync(source: Ledger, target: Ledger, include: Include = everything) -> SyncReport:
+def sync(source: Ledger, target: Ledger, include: Include = everything, ingest: Optional[Ingest] = None,
+         check: bool = True) -> SyncReport:
+    """`ingest`: the receiving host re-reads pushed verdicts and appraises
+    merged measurements. `check=False` (backups) copies without describing."""
     from .ledger_git import GitLedger
 
     for led in (source, target):
         if isinstance(led, GitLedger):
             led.refresh()
-    report = _replay(source, target, include)
+    report, merged = _replay(source, target, include, (ingest.summarizer if ingest and check else check))
+    if ingest is not None and merged:
+        try:  # after the whole replay, so a pusher's own appraisal of a measurement counts as already judged
+            appraise_locally(target, merged, ingest, report)
+        except LedgerError as e:
+            report.stopped = (report.stopped + "; " if report.stopped else "") + f"local appraisal: {e}"
     if isinstance(target, GitLedger) and report.groups_written:
         note = f"sync from {report.source}: {report.groups_written} transactions, {report.records_written} records"
         if report.stopped:
@@ -153,8 +256,10 @@ def sync(source: Ledger, target: Ledger, include: Include = everything) -> SyncR
     return report
 
 
-def _replay(source: Ledger, target: Ledger, include: Include) -> SyncReport:
+def _replay(source: Ledger, target: Ledger, include: Include, check: Any) -> Tuple[SyncReport, List[BundleRecord]]:
+    """`check`: False to copy blindly, True to describe, a Summarizer to also re-read verdicts."""
     report = SyncReport(source=source.db_name(), target=target.db_name())
+    merged: List[BundleRecord] = []
     head = source.state().get("tx_hash_hex", "")
     for tx, group in tx_groups(source):
         wanted = [(k, r) for k, r in group if include(k, r)]
@@ -172,27 +277,37 @@ def _replay(source: Ledger, target: Ledger, include: Include) -> SyncReport:
                 needed.append(rec)  # commit_bundles records the incident and refuses
             else:
                 report.stopped = f"source tx {tx}: {key} is in the target with different content"
-                return report
+                return report, merged
         if not needed:
             continue
         try:
             report.blobs_copied += copy_blobs(source, target, [b for r in needed for b in blob_refs(r)])
+            bundles = [r for r in needed if isinstance(r, BundleRecord)]
+            if check:
+                in_group = {b.bid: b for b in bundles}
+
+                def lookup(bid: str) -> Optional[BundleRecord]:
+                    return in_group.get(bid) or (target.get(bid) if target.exists(f"bundle/{bid}") else None)
+
+                for b in bundles:
+                    check_bundle(b, target, lookup, check if isinstance(check, Summarizer) else None)
             if isinstance(target, FileLedger):
                 target.sync_from = {"db": source.db_name(), "tx": tx, "head": head}
             report.records_written += write_group(target, needed)
             report.groups_written += 1
+            merged.extend(bundles)
         except NonceReuseError as e:
             report.stopped = f"source tx {tx}: {e}"
-            return report
+            return report, merged
         except AlreadyPublishedError:
             report.records_skipped += len(needed)
         except (LedgerError, OSError) as e:
             report.stopped = f"source tx {tx}: {e}"
-            return report
+            return report, merged
         finally:
             if isinstance(target, FileLedger):
                 target.sync_from = None
-    return report
+    return report, merged
 
 
 # ── backup before a merge ────────────────────────────────────────────────────
@@ -211,7 +326,7 @@ def backup(ledger: Ledger, config: LedgerConfig) -> SyncReport:
     target = open_locator(config.backup, config)
     if target.db_name() == ledger.db_name() and isinstance(target, type(ledger)):
         raise BackupError(f"backup {config.backup} is the ledger itself")
-    report = sync(ledger, target)
+    report = sync(ledger, target, check=False)
     if report.stopped:
         raise BackupError(f"backup to {config.backup} incomplete: {report.stopped}")
     missing = [key for _tx, key, _rec in ledger.history() if not target.exists(key)]

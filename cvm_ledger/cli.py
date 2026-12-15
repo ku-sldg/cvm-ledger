@@ -17,7 +17,7 @@ from .ledger_immudb import open_ledger
 from .prov import bless, show
 from .runs import publish_measurement, run_measurement
 from .summarizer import Component, VerifiedSummarizer, overall
-from .sync import backup, everything, open_locator, references, sync
+from .sync import Ingest, backup, everything, open_locator, references, sync
 
 EXIT_OK, EXIT_FAILED_VERDICT, EXIT_ERROR = 0, 1, 2
 
@@ -111,6 +111,10 @@ def _report(report, verb: str = "") -> int:
     return EXIT_OK if report.ok else EXIT_ERROR
 
 
+def _ingest(config: LedgerConfig) -> Ingest:
+    return Ingest(_client(), _summarizer(), config)
+
+
 def _backed_up(ledger, config, args) -> None:
     """The convention: this host's ledger is replayed to its backup before a merge writes anywhere."""
     if getattr(args, "no_backup", False):
@@ -128,7 +132,7 @@ def cmd_push(args) -> int:
     config = LedgerConfig()
     mine = open_ledger(config)
     _backed_up(mine, config, args)
-    return _report(sync(mine, open_locator(args.ledger, config)))
+    return _report(sync(mine, open_locator(args.ledger, config), ingest=_ingest(config)))
 
 
 def cmd_pull(args) -> int:
@@ -137,7 +141,7 @@ def cmd_pull(args) -> int:
     _backed_up(mine, config, args)
     source = open_locator(args.ledger, config)
     include = references(source, args.protocol) if args.protocol else everything
-    return _report(sync(source, mine, include))
+    return _report(sync(source, mine, include, ingest=_ingest(config)))
 
 
 def cmd_show(args) -> int:

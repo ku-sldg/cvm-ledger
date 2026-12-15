@@ -151,6 +151,7 @@ def test_scenario_three_sites_and_a_git_remote(env, tmp_path, monkeypatch, capsy
     site("a")
     code, out, _ = run("pull", f"git:{tmp_path / 'R-a'}", "--protocol", "l1a")
     assert code == 0 and "2 of 2 transactions written, 2 records" in out[0]
+    assert not any(line.startswith("appraised") for line in out)  # the reference itself is not appraised
     code, out, _ = run("attest", env["proto"])
     assert code == 0 and out[2] == "verdict: pass (17 components)"
     mbid, abid = out[0], out[1]
@@ -159,16 +160,20 @@ def test_scenario_three_sites_and_a_git_remote(env, tmp_path, monkeypatch, capsy
     assert code == 0 and "2 of 4 transactions written, 3 records, 2 already present" in out[0]
 
     site("c")
-    code, out, _ = run("pull", f"git:{tmp_path / 'R-c'}")  # everything: C mirrors what A pushed
+    code, out, _ = run("pull", f"git:{tmp_path / 'R-c'}")  # everything: C mirrors what A pushed, and judges it itself
     assert code == 0 and "2 of 4 transactions written, 3 records" in out[0]
+    assert out[1] == "appraised 1 merged measurements locally, 0 failed"
     c = FileLedger(tmp_path / "c")
-    assert c.appraisals_of(mbid)[0].bid == abid and c.get(abid).verdict.passed
+    judgments = c.appraisals_of(mbid)
+    assert judgments[0].bid == abid and len(judgments) == 2 and all(j.verdict.passed for j in judgments)
+    assert len({j.appraiser_id for j in judgments}) == 2  # A's claim and C's own verdict
 
     site("d")
     code, out, _ = run("pull", f"git:{tmp_path / 'R-d'}")
     assert code == 0 and "4 of 4 transactions written, 5 records" in out[0]
     d = FileLedger(tmp_path / "d")
-    assert d.verify_chain() == 4 and d.head_blessing("l1a").bundle_bid == ref
+    assert d.verify_chain() == 5 and d.head_blessing("l1a").bundle_bid == ref  # four merged, one its own appraisal
+    assert len(d.appraisals_of(mbid)) == 2 and all(j.verdict.passed for j in d.appraisals_of(mbid))
     code, out, _ = run("show", abid)
     assert code == 0 and json.loads("\n".join(out))["record"]["inputs"][0]["bid"] == mbid
     r = GitLedger(tmp_path / "R-d")
