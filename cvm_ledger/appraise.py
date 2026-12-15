@@ -89,6 +89,10 @@ def reference(ledger: Ledger, protocol_id: str, against: Optional[str] = None) -
         raise LedgerError(f"reference {bid} is an {rec.role} bundle, not a measurement")
     if rec.protocol_id != protocol_id:
         raise LedgerError(f"reference {bid} is of protocol {rec.protocol_id}, not {protocol_id}")
+    incidents = ledger.incidents_of(bid)
+    if incidents:
+        raise LedgerError(f"reference {bid} has {len(incidents)} nonce-reuse incident(s) against it; "
+                          "its uniqueness is in question (bless another)")
     return key, rec
 
 

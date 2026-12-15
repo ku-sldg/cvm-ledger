@@ -33,6 +33,8 @@ from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .common import (  # noqa: F401  (re-exported)
+    AlreadyPublishedError,
+    NonceReuseError,
     APPRAISER_NONCE_TARGID,
     ASSURANCE_RANK,
     GENESIS,
@@ -352,7 +354,35 @@ class BlessingRecord(LedgerRecord):
     note: str = ""
 
 
-RECORD_TYPES = {"bundle": BundleRecord, "judged_by": JudgedByRecord, "blessing": BlessingRecord}
+class PackageIdentity(BaseModel):
+    response_sha256: str
+    rawev_sha256: str
+    protocol_id: str
+    role: Role
+
+
+class ExistingPackage(PackageIdentity):
+    appraiser_id: str = ""
+    committer_fp: str = ""
+
+
+class IncomingPackage(PackageIdentity):
+    blob: BlobRef  # the refused package, archived for forensics
+
+
+class NonceReuseRecord(LedgerRecord):
+    """A different package arrived under a nonce already in the ledger. The
+    bundle keyspace keeps the first; this keeps the event and the second
+    package. First writer wins is a storage rule, not a verdict."""
+
+    kind: Literal["nonce_reuse"] = "nonce_reuse"
+    bid: str
+    existing: ExistingPackage
+    incoming: IncomingPackage
+
+
+RECORD_TYPES = {"bundle": BundleRecord, "judged_by": JudgedByRecord, "blessing": BlessingRecord,
+                "nonce_reuse": NonceReuseRecord}
 RECORD_PREFIXES = tuple(f"{k}/" for k in RECORD_TYPES)
 
 
@@ -370,6 +400,8 @@ def key_for(record: Any) -> str:
         return f"judged_by/{record.bid}/{record.appraisal_bid}"
     if k == "blessing":
         return f"blessing/{record.bundle_bid}"
+    if k == "nonce_reuse":
+        return f"nonce_reuse/{record.bid}/{record.incoming.rawev_sha256}"
     raise LedgerError(f"no key rule for record kind '{k}'")
 
 
@@ -730,9 +762,8 @@ class Ledger(ABC):
         keys = [key_for(b) for b in bundles]
         if len(set(keys)) != len(keys):
             raise LedgerError("commit_bundles: duplicate bundle in one batch")
-        for b, k in zip(bundles, keys):
-            if self.exists(k):
-                raise DuplicateNonceError(f"duplicate bundle {b.bid}")
+        for b in bundles:
+            self._refuse_duplicate(b)
         in_batch = {b.bid for b in bundles}
         pointers: List[JudgedByRecord] = []
         for b in bundles:
@@ -743,7 +774,47 @@ class Ledger(ABC):
             for g in b.golden_provenance or []:
                 if g.ref and not (g.ref.startswith("bundle/") and g.ref[7:] in in_batch) and not self.exists(g.ref):
                     raise LedgerError(f"commit_bundles: golden_provenance ref {g.ref} is not in the ledger")
-        return self._write_batch([*bundles, *pointers])
+        try:
+            return self._write_batch([*bundles, *pointers])
+        except DuplicateNonceError:  # lost a race: classify against what landed first
+            for b in bundles:
+                self._refuse_duplicate(b)
+            raise
+
+    def _refuse_duplicate(self, b: BundleRecord) -> None:
+        """A bundle whose key exists: the same package is `AlreadyPublishedError`;
+        a different one records a `nonce_reuse` incident and is `NonceReuseError`."""
+        existing = self.get_record(f"bundle/{b.bid}")
+        if existing is None:
+            return
+        if not isinstance(existing, BundleRecord):
+            raise LedgerError(f"bundle/{b.bid} holds a {existing.kind} record")
+        if existing.rawev_sha256 == b.rawev_sha256 and existing.response_sha256 == b.response_sha256:
+            raise AlreadyPublishedError(f"bundle {b.bid} is already published (identical package)")
+        incident = NonceReuseRecord(
+            bid=b.bid,
+            existing=ExistingPackage(response_sha256=existing.response_sha256, rawev_sha256=existing.rawev_sha256,
+                                     protocol_id=existing.protocol_id, role=existing.role,
+                                     appraiser_id=existing.appraiser_id, committer_fp=existing.committer_fp),
+            incoming=IncomingPackage(response_sha256=b.response_sha256, rawev_sha256=b.rawev_sha256,
+                                     protocol_id=b.protocol_id, role=b.role, blob=b.blob),
+            **b.envelope())
+        key = self.commit_incident(incident)
+        raise NonceReuseError(f"nonce of bundle {b.bid} was already used by a different package: the nonce "
+                              f"source on this host is suspect, or this is a replay; recorded as {key}", key)
+
+    def commit_incident(self, incident: NonceReuseRecord) -> str:
+        """Record a nonce-reuse incident against an existing bundle; the same
+        incident twice is a no-op. Returns the key."""
+        key = key_for(incident)
+        if not self.exists(f"bundle/{incident.bid}"):
+            raise LedgerError(f"commit_incident: bundle {incident.bid} is not in the ledger")
+        if not self.exists(key):
+            try:
+                self._write_batch([incident])
+            except DuplicateNonceError:
+                pass  # another observer recorded the same incident first
+        return key
 
     def commit_blessing(self, blessing: BlessingRecord) -> Receipt:
         """One blessing per bundle; the bundle must be a measurement bundle of
@@ -779,6 +850,11 @@ class Ledger(ABC):
     def latest_blessing(self, protocol_id: str) -> Optional[BlessingRecord]:
         found = self.blessings(protocol_id)
         return found[-1][1] if found else None
+
+    def incidents_of(self, bid: str) -> List[NonceReuseRecord]:
+        """Every nonce-reuse incident recorded against bundle `bid`."""
+        hits = self.scan_prefix(f"nonce_reuse/{bid}/")
+        return [r for _k, r in sorted(hits.items()) if isinstance(r, NonceReuseRecord)]
 
     def appraisals_of(self, bid: str) -> List[BundleRecord]:
         """Every appraisal bundle whose input is `bid`, in ledger order."""

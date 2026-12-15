@@ -20,7 +20,7 @@ from cvm_ledger.appraise import (
     run_appraisal,
 )
 from cvm_ledger.bundle_dir import Bundle
-from cvm_ledger.common import DuplicateNonceError, LedgerError
+from cvm_ledger.common import DuplicateNonceError, LedgerError, NonceReuseError
 from cvm_ledger.config import LedgerConfig
 from cvm_ledger.copland import iter_aspc_bodies
 from cvm_ledger.cvm import ProtocolDir
@@ -189,6 +189,28 @@ def test_a_reference_without_a_target_fails_that_target(proto, config, ledger, s
     rec, _ = appraise(client, ledger, config, summ, r2.bid)
     assert [(f.targ_id, f.reason) for f in rec.verdict.failing] == [("b_targ", "mismatch")]
     assert rec.golden_provenance[0].targets == sorted(ALL_KEYS)  # asked for; the reference had no answer
+
+
+def test_a_broken_nonce_source_is_an_incident_and_taints_the_reference(proto, config, ledger, summ):
+    import secrets
+    nonce = secrets.token_bytes(32)
+    broken = SynthClient(TARGETS, fixed_nonce=nonce)
+    r1 = publish_measurement(run_measurement(broken, proto), ledger, config)
+    bless(ledger, config, r1.bid)
+    broken.drift = {"a_targ"}  # a legitimately different measurement, same nonce
+    with pytest.raises(NonceReuseError, match="replay") as ei:
+        publish_measurement(run_measurement(broken, proto), ledger, config)
+    inc = ledger.incidents_of(r1.bid)
+    assert len(inc) == 1 and ei.value.incident_key == f"nonce_reuse/{r1.bid}/{inc[0].incoming.rawev_sha256}"
+    assert inc[0].existing.appraiser_id == "ap-test"
+    assert ledger.blobs.get(inc[0].incoming.blob) is not None  # the refused package is archived
+    assert show(ledger, r1.bid)["incidents"][0]["kind"] == "nonce_reuse"
+    # the tainted bundle no longer serves as the reference
+    r2 = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    with pytest.raises(LedgerError, match="nonce-reuse incident"):
+        appraise(SynthClient(TARGETS), ledger, config, summ, r2.bid)
+    with pytest.raises(LedgerError, match="nonce-reuse incident"):
+        appraise(SynthClient(TARGETS), ledger, config, summ, r2.bid, against=r1.bid)
 
 
 # ── appraisal bundle dirs ────────────────────────────────────────────────────

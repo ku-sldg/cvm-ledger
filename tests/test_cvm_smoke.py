@@ -53,7 +53,7 @@ def test_measure_publish_bless_show_provision(env, capsys):
     assert rec.assurance == "signed+nonce" and rec.protocol_id == "l1a" and rec.rawev_count == len(resp["PAYLOAD"][0]["RawEv"])
 
     assert main(["publish", str(out)]) == 2  # the same package again
-    assert "already in the ledger" in capsys.readouterr().err
+    assert "already published" in capsys.readouterr().err
 
     assert main(["bless", bid, "--note", "smoke"]) == 0
     assert capsys.readouterr().out.strip() == f"blessing/{bid}"
@@ -111,7 +111,7 @@ def test_attest_and_appraise_against_the_blessing(env, capsys):
     assert main(["publish", str(out)]) == 1
     abid2 = capsys.readouterr().out.splitlines()[0]
     assert main(["publish", str(out)]) == 2
-    assert "duplicate" in capsys.readouterr().err
+    assert "already published" in capsys.readouterr().err
     assert main(["show", abid2]) == 0
     rec = json.loads(capsys.readouterr().out)["record"]
     assert rec["verdict"]["passed"] is False and rec["verdict"]["failing"][0]["targ_id"] == env["edited_targ"]

@@ -142,8 +142,9 @@ class SynthClient(CvmClient):
     values (`drift` names the keys that changed since the reference);
     appraisal runs judge the request's evidence as the real one does."""
 
-    def __init__(self, targets, signed=True, prov=True, drift=()):
+    def __init__(self, targets, signed=True, prov=True, drift=(), fixed_nonce=None):
         self.targets, self.signed, self.prov, self.drift = targets, signed, prov, set(drift)
+        self.fixed_nonce = fixed_nonce  # a broken nonce source: every measurement draws this
         self.requests = []
         self.nonces = []
 
@@ -153,7 +154,7 @@ class SynthClient(CvmClient):
         if "APPR" in term_constructors(request["TERM"]):
             return self._appraise(request, session)
         et = synth_package(self.targets, self.signed, self.prov)
-        payload, nonce = fill_rawev(et, session, drift=self.drift)
+        payload, nonce = fill_rawev(et, session, nonce=self.fixed_nonce, drift=self.drift)
         self.nonces.append(nonce)
         return {"TYPE": "RESPONSE", "ACTION": "RUN", "SUCCESS": True, "PAYLOAD": payload}
 

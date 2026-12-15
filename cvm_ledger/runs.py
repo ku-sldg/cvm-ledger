@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from .bundle_dir import Bundle
-from .common import DuplicateNonceError, EvidenceLayoutError, LedgerError, assurance_at_least, canonical_json
+from .common import EvidenceLayoutError, LedgerError, assurance_at_least, canonical_json
 from .config import LedgerConfig, load_appraiser_id, tool_version
 from .copland import empty_evidence
 from .cvm import CvmClient, ProtocolDir
@@ -242,7 +242,5 @@ def publish_measurement(bundle: Bundle, ledger: Ledger, config: LedgerConfig) ->
     if bundle.meta.role != "measurement":
         raise LedgerError(f"publish_measurement: bundle role is {bundle.meta.role}")
     rec = measurement_record(bundle, describe(bundle), ledger, config)
-    if ledger.exists(f"bundle/{rec.bid}"):
-        raise DuplicateNonceError(f"bundle {rec.bid} is already in the ledger")
     ledger.commit_bundles([rec])
     return rec

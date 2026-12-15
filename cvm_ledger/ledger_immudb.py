@@ -78,6 +78,8 @@ def mirror_row(key: str, rec: Any, blobs: BlobStore) -> Dict[str, Any]:
         input_bid = d.get("bid") or ""
     if rec.kind == "blessing":
         input_bid = d.get("bundle_bid") or ""
+    if rec.kind == "nonce_reuse":
+        input_bid = d.get("bid") or ""
     prov, cvm_version = "", ""
     if rec.kind == "bundle":
         view = blobs.prov_view(rec)

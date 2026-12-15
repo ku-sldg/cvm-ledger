@@ -41,6 +41,19 @@ class DuplicateNonceError(LedgerError):
     """A bundle id the ledger already holds: a replayed or duplicated package."""
 
 
+class AlreadyPublishedError(DuplicateNonceError):
+    """The same package is already in the ledger: nothing happened."""
+
+
+class NonceReuseError(DuplicateNonceError):
+    """A different package under a nonce already used: the nonce source is
+    suspect or this is a replay. `incident_key` names the record of it."""
+
+    def __init__(self, message: str, incident_key: str = ""):
+        super().__init__(message)
+        self.incident_key = incident_key
+
+
 class LedgerIntegrityError(LedgerError):
     """The stored ledger does not verify (broken chain, altered value)."""
 

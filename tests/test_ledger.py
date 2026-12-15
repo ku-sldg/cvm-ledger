@@ -10,6 +10,9 @@ from pydantic import ValidationError
 
 from cvm_ledger.config import load_appraiser_id
 from cvm_ledger.ledger import (
+    AlreadyPublishedError,
+    NonceReuseError,
+    NonceReuseRecord,
     BlobStore,
     Location,
     BlessingRecord,
@@ -389,6 +392,36 @@ def test_chain_persists_reloads_and_detects_tampering(tmp_path):
     path.write_text(lines[1] + "\n")
     with pytest.raises(LedgerIntegrityError):
         FileLedger(tmp_path / "l")
+
+
+def test_a_reused_nonce_is_recorded_as_an_incident_and_refused(tmp_path):
+    led = FileLedger(tmp_path / "l")
+    first = _measurement_bundle()
+    led.commit_bundles([first])
+    # the same package again: nothing happened
+    with pytest.raises(AlreadyPublishedError):
+        led.commit_bundles([_measurement_bundle()])
+    assert len(led) == 1 and led.incidents_of(first.bid) == []
+    # a different package under the same nonce: refused, and the event kept
+    other = _measurement_bundle(rawev_sha256="x" * 64, response_sha256="y" * 64, appraiser_id="ap-2")
+    with pytest.raises(NonceReuseError, match="nonce source on this host is suspect") as ei:
+        led.commit_bundles([other])
+    key = f"nonce_reuse/{first.bid}/{'x' * 64}"
+    assert ei.value.incident_key == key and len(led) == 2
+    inc = led.get_record(key)
+    assert isinstance(inc, NonceReuseRecord) and inc.appraiser_id == "ap-2"  # the observer is the refused publisher
+    assert inc.existing.appraiser_id == "ap-1" and inc.existing.rawev_sha256 == "h" * 64
+    assert inc.incoming.rawev_sha256 == "x" * 64 and inc.incoming.blob == other.blob
+    assert led.incidents_of(first.bid) == [inc] and led.get(first.bid) == first  # the bundle keyspace is untouched
+    with pytest.raises(NonceReuseError):  # the same clash again: no second incident
+        led.commit_bundles([other])
+    assert len(led) == 2
+    third = _measurement_bundle(rawev_sha256="z" * 64, response_sha256="y" * 64)
+    with pytest.raises(NonceReuseError):
+        led.commit_bundles([third])
+    assert len(led.incidents_of(first.bid)) == 2
+    with pytest.raises(LedgerError, match="not in the ledger"):
+        led.commit_incident(inc.model_copy(update={"bid": "0" * 64}))
 
 
 def test_two_writers_on_one_file_ledger_chain_correctly(tmp_path):
