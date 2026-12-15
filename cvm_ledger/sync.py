@@ -33,6 +33,7 @@ class SyncReport(BaseModel):
     records_skipped: int = 0
     blobs_copied: int = 0
     stopped: Optional[str] = None  # why the replay stopped short, if it did
+    commit: Optional[str] = None  # the git target's commit, when it is one
 
     @property
     def ok(self) -> bool:
@@ -41,6 +42,8 @@ class SyncReport(BaseModel):
     def lines(self) -> List[str]:
         out = [f"{self.source} -> {self.target}: {self.groups_written} of {self.groups_seen} transactions written, "
                f"{self.records_written} records, {self.records_skipped} already present, {self.blobs_copied} blobs copied"]
+        if self.commit:
+            out.append(f"committed {self.commit[:12]}")
         if self.stopped:
             out.append(f"stopped: {self.stopped}")
         return out
@@ -136,6 +139,21 @@ def write_group(target: Ledger, records: List[Any]) -> int:
 
 
 def sync(source: Ledger, target: Ledger, include: Include = everything) -> SyncReport:
+    from .ledger_git import GitLedger
+
+    for led in (source, target):
+        if isinstance(led, GitLedger):
+            led.refresh()
+    report = _replay(source, target, include)
+    if isinstance(target, GitLedger) and report.groups_written:
+        note = f"sync from {report.source}: {report.groups_written} transactions, {report.records_written} records"
+        if report.stopped:
+            note += f" (stopped: {report.stopped})"
+        report.commit = target.commit_and_push(note)
+    return report
+
+
+def _replay(source: Ledger, target: Ledger, include: Include) -> SyncReport:
     report = SyncReport(source=source.db_name(), target=target.db_name())
     head = source.state().get("tx_hash_hex", "")
     for tx, group in tx_groups(source):
