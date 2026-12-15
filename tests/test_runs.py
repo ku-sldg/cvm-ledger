@@ -23,14 +23,14 @@ from cvm_ledger.runs import (
     term_constructors,
 )
 
-from helpers import FIXTURES, SynthClient, bare_protocol_dir
+from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir, synth_protocol_dir
 
 TARGETS = [("hashfile", "a_targ", {"filepath": "/a"}), ("hashfile", "b_targ", {"filepath": "/b"})]
 
 
 @pytest.fixture
 def proto(tmp_path) -> ProtocolDir:
-    return ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
+    return ProtocolDir.load(synth_protocol_dir(tmp_path / "l1a", TARGETS))
 
 
 @pytest.fixture
@@ -67,7 +67,7 @@ def test_measurement_term_wraps_the_bare_term(proto):
     assert split["TERM_CONSTRUCTOR"] == "bseq" and split["TERM_BODY"][0] == "left_path"
     assert split["TERM_BODY"][1]["TERM_BODY"]["ASP_BODY"]["ASP_ID"] == "generate_nonce"
     bodies = list(iter_aspc_bodies(split["TERM_BODY"][2]))
-    assert len(bodies) == 4 and all(set(b) == {"ASP_ID", "ASP_ARGS"} for b in bodies)
+    assert len(bodies) == len(TARGETS) and all(set(b) == {"ASP_ID", "ASP_ARGS"} for b in bodies)
     assert all("golden_b64" not in b["ASP_ARGS"] and b["ASP_ARGS"]["asp_targid"] for b in bodies)
 
 
@@ -131,7 +131,7 @@ def test_nested_appraisal_dir_loads_and_writes(tmp_path):
 
 def test_run_measurement_sends_the_wrapped_request_and_describes(proto):
     client = SynthClient(TARGETS)
-    bundle = run_measurement(client, proto)
+    bundle = run_measurement(client, proto, FakeSummarizer())
     manifest, request = client.requests[0]
     assert bundle.manifest == manifest and bundle.request == request and "generate_nonce" in manifest["ASPS"]
     assert request["TERM"] == measurement_term(proto) and request["EVIDENCE"][1] == {"EvidenceT_CONSTRUCTOR": "mt_evt"}
@@ -141,8 +141,8 @@ def test_run_measurement_sends_the_wrapped_request_and_describes(proto):
 
 def test_publish_measurement_archives_and_commits(proto, config, ledger):
     client = SynthClient(TARGETS)
-    bundle = run_measurement(client, proto)
-    rec = publish_measurement(bundle, ledger, config)
+    bundle = run_measurement(client, proto, FakeSummarizer())
+    rec = publish_measurement(bundle, ledger, config, FakeSummarizer())
     assert rec.bid == sha256_hex(client.nonces[0]) and rec.role == "measurement" and rec.protocol_id == "l1a"
     assert rec.signature.asp == "sig"
     assert rec.appraiser_id == "ap-test" and rec.committer_fp == "" and rec.tool_version
@@ -156,17 +156,17 @@ def test_publish_measurement_archives_and_commits(proto, config, ledger):
     assert rec.request.term.blob_sha256 == sha256_hex(json.dumps(bundle.request["TERM"], sort_keys=True, separators=(",", ":")).encode())
     # the same package again: refused, nothing written
     with pytest.raises(DuplicateNonceError):
-        publish_measurement(bundle, ledger, config)
+        publish_measurement(bundle, ledger, config, FakeSummarizer())
     assert len(ledger) == 1
     # a fresh run is a new bid
-    rec2 = publish_measurement(run_measurement(client, proto), ledger, config)
+    rec2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     assert rec2.bid != rec.bid and len(ledger) == 2
 
 
 def test_a_moved_ledger_tree_still_resolves_its_blobs(proto, config, ledger, tmp_path):
     import shutil
     from cvm_ledger.prov import prov_view_of
-    rec = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    rec = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     assert rec.blob.locations[0].path == f"{rec.blob.blob_sha256}.json.gz"  # a filename, not a path
     assert "/" not in rec.request.session.locations[0].path
     shutil.copytree(ledger.dir, tmp_path / "moved")
@@ -179,18 +179,18 @@ def test_a_moved_ledger_tree_still_resolves_its_blobs(proto, config, ledger, tmp
 
 
 def test_publish_round_trips_through_a_bundle_dir(proto, config, ledger, tmp_path):
-    bundle = run_measurement(SynthClient(TARGETS), proto)
+    bundle = run_measurement(SynthClient(TARGETS), proto, FakeSummarizer())
     bundle.write(tmp_path / "bd")
-    rec = publish_measurement(Bundle.load(tmp_path / "bd"), ledger, config)
+    rec = publish_measurement(Bundle.load(tmp_path / "bd"), ledger, config, FakeSummarizer())
     assert ledger.get(rec.bid).response_sha256 == rec.response_sha256
     with pytest.raises(LedgerError, match="role is appraisal"):
-        publish_measurement(Bundle.of_run("p", {}, {}, {}, role="appraisal", judged="a" * 64, against="b" * 64), ledger, config)
+        publish_measurement(Bundle.of_run("p", {}, {}, {}, role="appraisal", judged="a" * 64, against="b" * 64), ledger, config, FakeSummarizer())
 
 
 def test_an_unsigned_package_never_publishes(proto, config, ledger):
     """The convention: every bundle is signed and nonced; there is no exception setting."""
     with pytest.raises(LedgerError, match="no signature event: every bundle is signed"):
-        run_measurement(SynthClient(TARGETS, signed=False), proto)  # refused as it comes off the CVM
+        run_measurement(SynthClient(TARGETS, signed=False), proto, FakeSummarizer())  # refused as it comes off the CVM
     assert len(ledger) == 0
 
 
@@ -206,18 +206,18 @@ def test_a_package_without_a_nonce_never_publishes(proto, config, ledger):
                 if node.get("EvidenceT_CONSTRUCTOR") == "asp_evt":
                     node["EvidenceT_BODY"][2] = strip(node["EvidenceT_BODY"][2])
                 return node
-            from helpers import fill_rawev
+            from helpers import FakeSummarizer, fill_rawev, synth_protocol_dir
             resp["PAYLOAD"], _ = fill_rawev(strip(et), request["ATTESTATION_SESSION"])
             return resp
     with pytest.raises(LedgerError, match="no generate_nonce"):
-        run_measurement(NoNonce(TARGETS), proto)
+        run_measurement(NoNonce(TARGETS), proto, FakeSummarizer())
 
 
 # ── bless and show ───────────────────────────────────────────────────────────
 
 
 def test_bless_needs_a_measurement_with_provenance(proto, config, ledger):
-    r1 = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    r1 = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     assert prov_view_of(ledger, r1.bid).asps == {"generate_nonce": prov_view_of(ledger, r1.bid).asps["generate_nonce"],
                                                  "hashfile": prov_view_of(ledger, r1.bid).asps["hashfile"]}
     assert prov_view_of(ledger, r1.bid).cvm_version == "0.6.0-test"
@@ -226,27 +226,25 @@ def test_bless_needs_a_measurement_with_provenance(proto, config, ledger):
     with pytest.raises(LedgerError, match="already blessed"):
         bless(ledger, config, r1.bid)
     # the next blessing supersedes the head by default; a named supersedes resolves a fork
-    r1b = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    r1b = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     b2 = bless(ledger, config, r1b.bid)
     assert b2.supersedes == [r1.bid] and ledger.head_blessing("l1a").bundle_bid == r1b.bid
     assert show(ledger, r1.bid)["superseded_by"] == r1b.bid and show(ledger, r1b.bid)["superseded_by"] is None
-    r1c = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    r1c = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     bless(ledger, config, r1c.bid, supersedes=[])  # a fork, deliberately
     with pytest.raises(LedgerError, match="has forked"):
-        bless(ledger, config, publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config).bid)
-    r1d = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+        bless(ledger, config, publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), ledger, config, FakeSummarizer()).bid)
+    r1d = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     bless(ledger, config, r1d.bid, supersedes=[r1b.bid, r1c.bid])
     assert ledger.head_blessing("l1a").bundle_bid == r1d.bid
-    unwrapped = publish_measurement(run_measurement(SynthClient(TARGETS, prov=False), proto), ledger, config)
-    assert prov_view_of(ledger, unwrapped.bid) is None
-    with pytest.raises(LedgerError, match="no provenance"):
-        bless(ledger, config, unwrapped.bid)
+    with pytest.raises(LedgerError, match="evidence type"):  # a package without the term's prov events is ill-typed
+        run_measurement(SynthClient(TARGETS, prov=False), proto, FakeSummarizer())
     with pytest.raises(LedgerError, match="not in the ledger"):
         bless(ledger, config, "0" * 64)
 
 
 def test_show_reads_the_record_and_what_is_derived(proto, config, ledger):
-    r1 = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    r1 = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     out = show(ledger, r1.bid)
     assert out["key"] == f"bundle/{r1.bid}" and out["record"]["schema"] == "cvm-ledger/v1"
     assert "assurance" not in out and "freshness" not in out

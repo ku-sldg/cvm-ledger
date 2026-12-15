@@ -14,7 +14,7 @@ from cvm_ledger.prov import bless
 from cvm_ledger.runs import fetch_package, publish_measurement, run_measurement
 from cvm_ledger.sync import open_locator, references, sync
 
-from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir
+from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir, synth_protocol_dir
 
 TARGETS = [("hashfile", "a_targ", {"filepath": "/a"})]
 
@@ -42,9 +42,9 @@ def site(tmp_path, name):
 
 
 def test_push_to_a_clone_commits_and_pull_from_another_follows(tmp_path, remote):
-    proto = ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
+    proto = ProtocolDir.load(synth_protocol_dir(tmp_path / "l1a", TARGETS))
     cfg_c, c = site(tmp_path, "c")
-    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto), c, cfg_c)
+    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), c, cfg_c, FakeSummarizer())
     bless(c, cfg_c, ref.bid)
     # C pushes into its clone of R
     rc = GitLedger(clone(remote, tmp_path / "R-c"))
@@ -78,11 +78,11 @@ def test_push_to_a_clone_commits_and_pull_from_another_follows(tmp_path, remote)
 
 
 def test_a_rejected_push_says_to_rerun(tmp_path, remote):
-    proto = ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
+    proto = ProtocolDir.load(synth_protocol_dir(tmp_path / "l1a", TARGETS))
     cfg_a, a = site(tmp_path, "a")
     cfg_b, b = site(tmp_path, "b")
-    publish_measurement(run_measurement(SynthClient(TARGETS), proto), a, cfg_a)
-    publish_measurement(run_measurement(SynthClient(TARGETS), proto), b, cfg_b)
+    publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), a, cfg_a, FakeSummarizer())
+    publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), b, cfg_b, FakeSummarizer())
     from cvm_ledger.sync import _replay, everything
     ra, rb = GitLedger(clone(remote, tmp_path / "R-a")), GitLedger(clone(remote, tmp_path / "R-b"))
     rb.refresh()

@@ -16,7 +16,10 @@ reports, or know about `artifacts.yaml`. That is offline tooling, built
 separately, whose output is a protocol directory (section 3).
 
 Dependencies: Python 3.11, pydantic, immudb-py, the built `cvm`, the ASP
-binaries, and copland-evidence-tools for the verified per-target summary.
+binaries, and copland-evidence-tools for the verified per-target summary and
+the evidence-type check (its `TypeCheck` action; branch
+`feature/typecheck-prov-elab`, which elaborates `prov` before typing, built
+against the pinned copland-spec `feature/prov`).
 
 ## 2. Interface
 
@@ -240,8 +243,12 @@ show      <abid2>           -> verdict and prov view
   the key by the record's `committer_fp` / `appraiser_id` label (section 13).
 - Appraisal policy: required companion ASPs or blessed CVM input
   configurations for an appraiser; when a blessing is itself appraised.
-- Recomputing the evidence type from the archived term and input evidence,
-  with the CVM as oracle, on publish and on merge (section 13).
+- Moving `merge_prov_context` from the CVM into copland-spec so evidence-tools'
+  `TypeCheck` merges the built-in `prov:*` types as the CVM does; the ledger's
+  sessions already carry them.
+- Relaxing `tc_extend_in_none` in copland-spec's TypeSys, which refuses an
+  EXTEND/InNone ASP over non-empty evidence while the CVM's `eval` accepts
+  it; the appraisal term was reshaped around the rule instead (section 13).
 
 ## 11. Risks
 
@@ -333,6 +340,10 @@ then judged by the receiving host, with the machinery that already exists:
   the binding must equal the judged bundle's RawEv hash and the judged bundle
   must be a measurement in the target (or in the same source transaction).
   The bid is the key, so this layout was unavoidable; it is one function.
+- **Type.** The packaged EvidenceT must equal what copland-evidence-tools'
+  `TypeCheck` computes from the archived term, input evidence and session
+  (`check_evidence_type`, built 2026-12-15). The same check runs at publish
+  on the host's own runs, so a host never records an ill-typed package.
 - **Re-read.** A pushed appraisal's verdict and components are re-read by
   the receiving host's summarizer, so the `verdict` field is the summarizer's
   and not the pusher's.
@@ -470,6 +481,13 @@ management, not on the label.
   measurement in the target or the same source transaction. Rests on the
   blob store refusing bytes that do not hash as stated. Structural, not
   cryptographic: the signature is located, not verified, here.
+- **A package's evidence type is its term's.** The EvidenceT is a function
+  of the term, the input evidence type and the session, all pinned by the
+  signed `prov:input:*` slots; copland-evidence-tools recomputes it
+  (`typeof_fix`, with its correctness proof) and the ledger refuses a
+  package whose EvidenceT differs, at publish and on merge. A relabelled
+  target is caught here. Rests on the tool, and on the archived term being
+  the one the CVM ran, which the signed `prov:input:term` digest gives.
 - **A pushed verdict is the summarizer's reading.** The APPR branch of the
   archived package is re-summarized on the receiving host; `passed`, the
   component count, the failing list and the components blob must agree.
@@ -532,15 +550,15 @@ management, not on the label.
 
 ### Open structural checks
 
-- **The evidence type is not recomputed.** The EvidenceT is a function of
-  the term, the input evidence type and the session, all pinned by the
-  signed `prov:input:*` slots, yet the packaged EvidenceT is taken as given
-  and the signature covers RawEv only. Relabelling a target cannot forge a
-  pass, since each slot is still compared to the golden of the label it
-  carries, but it can move which golden a slot meets or misattribute a
-  failure. *Check:* recompute the type from the archived term and input
-  evidence, with the CVM as the oracle, and refuse a package whose EvidenceT
-  differs. Deterministic; no trust in the pusher.
+- *Closed 2026-12-15:* the evidence type is recomputed by
+  copland-evidence-tools' `TypeCheck` at publish and on merge. Building it
+  showed the appraisal term was ill-typed: `tc_extend_in_none` requires an
+  EXTEND/InNone ASP (`generate_nonce`, every `prov:*`) to receive empty
+  evidence, and the appraiser's nonce block sat after `APPR`. The CVM's
+  `eval` has no such rule, so the CVM had run it. The term is now
+  `lseq (bseq right_path (prov (asp generate_nonce)) (bseq both_paths (asp hashevidence) APPR)) SIG`:
+  the nonce block beside the appraisal on the empty path. The `eval` /
+  `typeof` disagreement is noted for copland-spec (section 10).
 - **The already-judged skip reads a label.** `appraise_locally` skips a
   measurement when an appraisal of it carries this host's `appraiser_id`. A
   pusher who labels an appraisal with the receiving host's id suppresses the

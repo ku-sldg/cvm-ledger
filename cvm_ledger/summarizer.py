@@ -84,6 +84,23 @@ class Summarizer(ABC):
     def summarize(self, response: dict, session: dict) -> List[Component]:
         """One Component per appraisal event of `response`'s package, or raise SummaryError."""
 
+    @abstractmethod
+    def evidence_type(self, term: dict, evidence: list, session: dict) -> dict:
+        """The EvidenceT `term` yields from `evidence` under `session`, or raise SummaryError."""
+
+
+class EvidenceTypeMismatch(LedgerError):
+    """The packaged evidence type is not what the term and input evidence yield."""
+
+
+def check_evidence_type(payload: list, term: dict, evidence: list, session: dict, summarizer: Summarizer) -> None:
+    """A package's EvidenceT is a function of its archived term, input evidence
+    and session: recompute it and refuse a package whose type differs."""
+    from .common import canonical_json
+    want = summarizer.evidence_type(term, evidence, session)
+    if canonical_json(want) != canonical_json(payload[1]):
+        raise EvidenceTypeMismatch("the package's evidence type is not what its term and input evidence yield")
+
 
 class VerifiedSummarizer(Summarizer):
     def __init__(self, binary: str, timeout_s: int = 300):
@@ -92,14 +109,11 @@ class VerifiedSummarizer(Summarizer):
     def available(self) -> bool:
         return os.path.isfile(self.binary) and os.access(self.binary, os.X_OK)
 
-    def summarize(self, response: dict, session: dict) -> List[Component]:
+    def _call(self, request: dict, what: str, pairs: bool = False) -> dict:
+        """One request to the tool, parsed; `pairs` keeps objects as (key, value) lists, for the summary's repeated keys."""
         if not self.available():
             raise SummaryError(f"verified summarizer not found at {self.binary}")
-        payload = response.get("PAYLOAD")
-        if not isinstance(payload, list) or len(payload) < 2:
-            raise SummaryError("response has no evidence payload to summarize")
-        request = {"TYPE": "REQUEST", "ACTION": "APPSUMM", "ATTESTATION_SESSION": session, "EVIDENCE": payload}
-        fd, req_path = tempfile.mkstemp(suffix="_appsumm.json", prefix="cvm-ledger-")
+        fd, req_path = tempfile.mkstemp(suffix=f"_{what}.json", prefix="cvm-ledger-")
         try:
             with os.fdopen(fd, "w") as f:
                 json.dump(request, f)
@@ -109,10 +123,24 @@ class VerifiedSummarizer(Summarizer):
             os.unlink(req_path)
         out = proc.stdout.strip()
         if proc.returncode != 0 or not out.startswith("{"):
-            raise SummaryError(f"summarizer failed: {(proc.stderr or out)[:300]}")
-        top = dict(json.loads(out, object_pairs_hook=lambda p: p))
+            raise SummaryError(f"{what} failed: {(proc.stderr or out)[:300]}")
+        top = dict(json.loads(out, object_pairs_hook=lambda p: p)) if pairs else json.loads(out)
         if not top.get("SUCCESS"):
-            raise SummaryError(f"summarizer refused the evidence: {out[:300]}")
+            raise SummaryError(f"{what} refused the evidence: {out[:300]}")
+        return top
+
+    def evidence_type(self, term: dict, evidence: list, session: dict) -> dict:
+        request = {"TYPE": "REQUEST", "ACTION": "TypeCheck", "ATTESTATION_SESSION": session, "TERM": term, "EVIDENCE": evidence}
+        body = self._call(request, "typecheck")["PAYLOAD"].get("Option_Body")
+        if body is None:
+            raise SummaryError("typecheck gave no evidence type")
+        return body
+
+    def summarize(self, response: dict, session: dict) -> List[Component]:
+        payload = response.get("PAYLOAD")
+        if not isinstance(payload, list) or len(payload) < 2:
+            raise SummaryError("response has no evidence payload to summarize")
+        top = self._call({"TYPE": "REQUEST", "ACTION": "APPSUMM", "ATTESTATION_SESSION": session, "EVIDENCE": payload}, "summarizer", pairs=True)
         results: List[Component] = []
         slots = 0
         for aid, inner in top["PAYLOAD"]:

@@ -28,7 +28,7 @@ from .config import LedgerConfig
 from .cvm import CvmClient
 from .ledger import (BlessingRecord, BlobRef, BundleRecord, EvidenceLayoutError as _ELE, FileLedger, JudgedByRecord, Ledger,
                      NonceReuseRecord, describe_package, key_for)
-from .summarizer import Summarizer, overall
+from .summarizer import Summarizer, overall, check_evidence_type
 
 Include = Callable[[str, Any], bool]
 
@@ -131,6 +131,14 @@ def check_bundle(rec: BundleRecord, ledger: Ledger, lookup: Lookup, summarizer: 
                             ("response_sha256", desc.response_sha256, rec.response_sha256), ("signature", desc.signature, rec.signature)):
         if got != want:
             raise bad(f"{name} is {got!r} in the package, {want!r} on the record")
+    if summarizer is not None:  # the type is a function of the archived term and input evidence
+        term, evidence = ledger.blobs.request_input(rec, "term"), ledger.blobs.request_input(rec, "evidence")
+        if term is None or evidence is None:
+            raise bad("term or input evidence not in the blob store")
+        try:
+            check_evidence_type(payload, term, evidence, session, summarizer)
+        except LedgerError as e:
+            raise bad(str(e)) from e
     if rec.role != "appraisal":
         return
     judged = lookup(rec.inputs[0].bid)

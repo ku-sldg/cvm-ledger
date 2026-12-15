@@ -8,7 +8,9 @@ Design and build plan: [docs/design.md](docs/design.md).
 
 Status: the build order is complete. Every verb works against the real CVM
 (`feature/copland-provenance`), the `ledger-asps` asp-libs binaries and the
-verified summarizer of copland-evidence-tools. cvm-ledger is standalone:
+verified summarizer of copland-evidence-tools (branch
+`feature/typecheck-prov-elab`, rebuilt against copland-spec `feature/prov`,
+whose `TypeCheck` elaborates `prov`). cvm-ledger is standalone:
 pybb keeps its own ledger layer (design doc, section 7).
 
 ```bash
@@ -38,8 +40,11 @@ replay on its own. One backup repository per host.
 
 A merged record must describe its package: the receiving ledger lays the
 archived package out and refuses a record whose nonce, bid, hashes,
-signature or role disagree, and re-reads a pushed appraisal's verdict with
-its own summarizer. A measurement that arrives by merge is then appraised
+signature or role disagree, recomputes the package's evidence type from its
+archived term and input evidence with copland-evidence-tools' `TypeCheck`
+and refuses a package whose type differs, and re-reads a pushed appraisal's
+verdict with its own summarizer. The type check also runs at publish on the
+host's own runs. A measurement that arrives by merge is then appraised
 by the receiving host's own CVM against its own reference, so a ledger's
 verdicts are its own; the pusher's appraisal is kept as the pusher's claim.
 

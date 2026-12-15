@@ -15,14 +15,14 @@ from cvm_ledger.prov import bless
 from cvm_ledger.runs import fetch_package, publish_measurement, run_measurement
 from cvm_ledger.sync import everything, open_locator, references, sync, tx_groups
 
-from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir
+from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir, relabel_target, synth_protocol_dir
 
 TARGETS = [("hashfile", "a_targ", {"filepath": "/a"}), ("hashfile", "b_targ", {"filepath": "/b"})]
 
 
 @pytest.fixture
 def proto(tmp_path) -> ProtocolDir:
-    return ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
+    return ProtocolDir.load(synth_protocol_dir(tmp_path / "l1a", TARGETS))
 
 
 def site(tmp_path, name, appraiser="ap-" + "x" * 8):
@@ -34,7 +34,7 @@ def site(tmp_path, name, appraiser="ap-" + "x" * 8):
 def test_push_replays_everything_once_and_is_restartable(tmp_path, proto):
     cfg_a, a = site(tmp_path, "a", "ap-aaaaaaaa")
     summ = FakeSummarizer()
-    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto), a, cfg_a)
+    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), a, cfg_a, FakeSummarizer())
     bless(a, cfg_a, ref.bid, note="ref")
     m, ap, _ = attest(SynthClient(TARGETS), a, cfg_a, summ, proto)
     assert len(a) == 4
@@ -55,7 +55,7 @@ def test_push_replays_everything_once_and_is_restartable(tmp_path, proto):
     rep2 = sync(a, c)
     assert rep2.ok and rep2.groups_written == 0 and rep2.records_skipped == 5 and len(c) == 4
     # a new record on a: only it moves
-    m2 = publish_measurement(run_measurement(SynthClient(TARGETS), proto), a, cfg_a)
+    m2 = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), a, cfg_a, FakeSummarizer())
     rep3 = sync(a, c)
     assert rep3.groups_written == 1 and rep3.records_written == 1 and c.get(m2.bid) == m2
 
@@ -63,10 +63,10 @@ def test_push_replays_everything_once_and_is_restartable(tmp_path, proto):
 def test_pull_takes_the_references_a_site_needs(tmp_path, proto):
     cfg_c, c = site(tmp_path, "c", "ap-cccccccc")
     summ = FakeSummarizer()
-    r1 = publish_measurement(run_measurement(SynthClient(TARGETS), proto), c, cfg_c)
+    r1 = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), c, cfg_c, FakeSummarizer())
     bless(c, cfg_c, r1.bid)
     attest(SynthClient(TARGETS), c, cfg_c, summ, proto)  # noise the site does not need
-    r2 = publish_measurement(run_measurement(SynthClient(TARGETS), proto), c, cfg_c)
+    r2 = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), c, cfg_c, FakeSummarizer())
     bless(c, cfg_c, r2.bid)  # supersedes r1
     cfg_a, a = site(tmp_path, "a", "ap-aaaaaaaa")
     rep = sync(c, a, references(c, ["l1a"]))
@@ -83,7 +83,7 @@ def test_pull_takes_the_references_a_site_needs(tmp_path, proto):
 
 def test_sync_stops_on_missing_dependencies_and_names_them(tmp_path, proto):
     cfg_a, a = site(tmp_path, "a", "ap-aaaaaaaa")
-    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto), a, cfg_a)
+    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), a, cfg_a, FakeSummarizer())
     bless(a, cfg_a, ref.bid)
     attest(SynthClient(TARGETS), a, cfg_a, FakeSummarizer(), proto)
     _cfg, c = site(tmp_path, "c")
@@ -98,8 +98,8 @@ def test_a_nonce_reused_across_sites_is_an_incident_in_the_target(tmp_path, prot
     nonce = secrets.token_bytes(32)
     cfg_a, a = site(tmp_path, "a", "ap-aaaaaaaa")
     cfg_b, b = site(tmp_path, "b", "ap-bbbbbbbb")
-    ma = publish_measurement(run_measurement(SynthClient(TARGETS, fixed_nonce=nonce), proto), a, cfg_a)
-    mb = publish_measurement(run_measurement(SynthClient(TARGETS, fixed_nonce=nonce, drift={"a_targ"}), proto), b, cfg_b)
+    ma = publish_measurement(run_measurement(SynthClient(TARGETS, fixed_nonce=nonce), proto, FakeSummarizer()), a, cfg_a, FakeSummarizer())
+    mb = publish_measurement(run_measurement(SynthClient(TARGETS, fixed_nonce=nonce, drift={"a_targ"}), proto, FakeSummarizer()), b, cfg_b, FakeSummarizer())
     assert ma.bid == mb.bid and ma.rawev_sha256 != mb.rawev_sha256
     _cfg, c = site(tmp_path, "c")
     assert sync(a, c).ok
@@ -116,7 +116,7 @@ def test_a_nonce_reused_across_sites_is_an_incident_in_the_target(tmp_path, prot
 
 def test_tx_groups_and_locators(tmp_path, proto):
     cfg_a, a = site(tmp_path, "a")
-    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto), a, cfg_a)
+    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), a, cfg_a, FakeSummarizer())
     bless(a, cfg_a, ref.bid)
     attest(SynthClient(TARGETS), a, cfg_a, FakeSummarizer(), proto)
     groups = list(tx_groups(a))
@@ -131,7 +131,7 @@ def test_tx_groups_and_locators(tmp_path, proto):
 
 def test_cli_push_and_pull(tmp_path, proto, monkeypatch, capsys):
     cfg_c, c = site(tmp_path, "c", "ap-cccccccc")
-    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto), c, cfg_c)
+    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), c, cfg_c, FakeSummarizer())
     bless(c, cfg_c, ref.bid)
     monkeypatch.setenv("CVM_LEDGER_DIR", str(tmp_path / "a"))
     monkeypatch.setenv("CVM_LEDGER_STATE_DIR", str(tmp_path / "a-state"))
@@ -156,7 +156,7 @@ from cvm_ledger.sync import Ingest, check_bundle
 
 def test_pull_with_ingest_appraises_merged_measurements_with_the_hosts_own_cvm(tmp_path, proto):
     cfg_c, c = site(tmp_path, "c", "ap-cccccccc")
-    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto), c, cfg_c)
+    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), c, cfg_c, FakeSummarizer())
     bless(c, cfg_c, ref.bid)
     cfg_a, a = site(tmp_path, "a", "ap-aaaaaaaa")
     assert sync(c, a, references(c, ["l1a"]), ingest=Ingest(SynthClient(TARGETS), FakeSummarizer(), cfg_a)).appraised == 0
@@ -184,7 +184,7 @@ def test_pull_with_ingest_appraises_merged_measurements_with_the_hosts_own_cvm(t
 
 def test_check_bundle_refuses_a_record_that_does_not_describe_its_package(tmp_path, proto):
     cfg, a = site(tmp_path, "a")
-    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto), a, cfg)
+    ref = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), a, cfg, FakeSummarizer())
     bless(a, cfg, ref.bid)
     m, ap, _ = attest(SynthClient(TARGETS), a, cfg, FakeSummarizer(), proto)
     lookup = lambda bid: a.get(bid) if a.exists(f"bundle/{bid}") else None
@@ -208,7 +208,7 @@ def test_sync_stops_on_a_record_that_lies_about_its_package(tmp_path, proto):
     writing a forged record through the file ledger's own commit path."""
     import json
     cfg, a = site(tmp_path, "a")
-    m = publish_measurement(run_measurement(SynthClient(TARGETS), proto), a, cfg)
+    m = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), a, cfg, FakeSummarizer())
     _cfg, forged = site(tmp_path, "forged")
     lie = m.model_copy(update={"rawev_sha256": "f" * 64})
     forged.blobs.put(a.blobs.get(m.blob), m.blob.encoding)
@@ -219,3 +219,31 @@ def test_sync_stops_on_a_record_that_lies_about_its_package(tmp_path, proto):
     rep = sync(forged, c)
     assert not rep.ok and "does not describe its package: rawev_sha256" in rep.stopped and len(c) == 0
     assert sync(forged, c, check=False).ok and len(c) == 1  # a blind copy, as a backup is
+
+
+def test_a_package_whose_type_is_not_its_terms_is_refused_at_publish_and_at_merge(proto, tmp_path):
+    """The evidence type is a function of the term and input evidence: a
+    relabelled target is caught by the host's own run and by any merge."""
+    from cvm_ledger.bundle_dir import Bundle
+    from cvm_ledger.ledger import describe_package
+    from cvm_ledger.runs import ledger_protocol, measurement_record, measurement_request
+
+    class Relabel(SynthClient):
+        def run(self, manifest, request):
+            resp = super().run(manifest, request)
+            relabel_target(resp["PAYLOAD"][1], "a_targ", "z_targ")
+            return resp
+
+    with pytest.raises(LedgerError, match="evidence type"):
+        run_measurement(Relabel(TARGETS), proto, FakeSummarizer())
+    cfg_a = LedgerConfig(ledger_dir=str(tmp_path / "a"), state_dir=str(tmp_path / "sa"), password="unused")
+    a = FileLedger(cfg_a.ledger_dir)
+    lp = ledger_protocol(proto)
+    request = measurement_request(lp)
+    bundle = Bundle.of_run(proto.protocol_id, lp.manifest, request, Relabel(TARGETS).run(lp.manifest, request))
+    a.commit_bundles([measurement_record(bundle, describe_package(bundle.payload, bundle.session), a, cfg_a)])  # the site skips its own check
+    cfg_b = LedgerConfig(ledger_dir=str(tmp_path / "b"), state_dir=str(tmp_path / "sb"), password="unused")
+    b = FileLedger(cfg_b.ledger_dir)
+    report = sync(a, b, ingest=Ingest(SynthClient(TARGETS), FakeSummarizer(), cfg_b))
+    assert not report.ok and "evidence type is not what its term and input evidence yield" in report.stopped
+    assert len(b) == 0

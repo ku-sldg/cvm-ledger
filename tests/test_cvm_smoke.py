@@ -178,3 +178,39 @@ def test_scenario_three_sites_and_a_git_remote(env, tmp_path, monkeypatch, capsy
     assert code == 0 and json.loads("\n".join(out))["record"]["inputs"][0]["bid"] == mbid
     r = GitLedger(tmp_path / "R-d")
     assert len(r.log()) == 2 and all("sync from" in line for line in r.log())
+
+
+def test_the_evidence_type_is_recomputed_by_the_verified_tool(env, capsys, tmp_path):
+    """Publish checks every package's type with copland_evidence_tools; a
+    site that relabels a target in a real package is refused on merge."""
+    from cvm_ledger.bundle_dir import Bundle
+    from cvm_ledger.config import CvmConfig, LedgerConfig
+    from cvm_ledger.cvm import CvmSubprocessClient, ProtocolDir
+    from cvm_ledger.ledger import describe_package
+    from cvm_ledger.runs import ledger_protocol, measurement_record, measurement_request
+    from cvm_ledger.summarizer import VerifiedSummarizer, check_evidence_type
+    from cvm_ledger.sync import Ingest, sync
+    from helpers import relabel_target
+
+    assert main(["provision", env["proto"], "--note", "ref"]) == 0
+    capsys.readouterr()
+    assert main(["attest", env["proto"]]) == 0
+    mbid, abid, _verdict = capsys.readouterr().out.splitlines()
+    led = FileLedger(env["ledger"])
+    summ = VerifiedSummarizer(CvmConfig().evidence_tools)
+    for bid in (mbid, abid):  # both kinds of package, the appraisal under its reshaped term
+        rec = led.get(bid)
+        check_evidence_type(led.blobs.package(rec), led.blobs.request_input(rec, "term"),
+                            led.blobs.request_input(rec, "evidence"), led.blobs.request_input(rec, "session"), summ)
+
+    lp = ledger_protocol(ProtocolDir.load(env["proto"]))
+    request = measurement_request(lp)
+    response = CvmSubprocessClient().run(lp.manifest, request)
+    relabel_target(response["PAYLOAD"][1], env["edited_targ"], "z_targ")
+    bundle = Bundle.of_run("l1a", lp.manifest, request, response)
+    cfg_site = LedgerConfig(ledger_dir=str(tmp_path / "site"), state_dir=str(tmp_path / "site_state"), password="unused")
+    site = FileLedger(cfg_site.ledger_dir)
+    site.commit_bundles([measurement_record(bundle, describe_package(bundle.payload, bundle.session), site, cfg_site)])
+    report = sync(site, led, ingest=Ingest(CvmSubprocessClient(), summ, LedgerConfig()))
+    assert not report.ok and "evidence type is not what its term and input evidence yield" in report.stopped
+    assert len(led.bundles()) == 3 and not led.exists(f"bundle/{site.bundles()[0].bid}")  # the reference, the attest pair; nothing merged

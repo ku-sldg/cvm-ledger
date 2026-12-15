@@ -1,5 +1,6 @@
-"""Shared test helpers: a bare protocol dir from a legacy fixture, and a
-synthetic CVM that returns packages laid out under the ledger session."""
+"""Shared test helpers: protocol dirs for tests, and a synthetic CVM whose
+packages are a function of the term it is sent, so the fake type checker
+(`expected_et`) is its oracle exactly as the verified one is the CVM's."""
 
 import base64
 import copy
@@ -9,7 +10,7 @@ import secrets
 import shutil
 from pathlib import Path
 
-from cvm_ledger.copland import bare_term
+from cvm_ledger.copland import bare_term, iter_aspc_bodies
 from cvm_ledger.cvm import CvmClient
 from cvm_ledger.ledger import slot_layout
 from cvm_ledger.runs import term_constructors
@@ -31,6 +32,65 @@ def bare_protocol_dir(src: Path, dst: Path) -> Path:
             a.pop("golden_ts", None)
     (dst / "asp_args.json").write_text(json.dumps(args, indent=1))
     return dst
+
+
+def synth_protocol_dir(dst: Path, targets, src: Path = FIXTURES / "temp_control_aadl_slang_l1a") -> Path:
+    """A protocol dir measuring `targets` [(asp_id, targ_id, args)]: a
+    both_paths chain of ASPs, under the l1a session and manifest."""
+    dst.mkdir(parents=True)
+    for name in ("session.json", "manifest.json"):
+        shutil.copy(src / name, dst / name)
+    nodes = [{"TERM_CONSTRUCTOR": "asp", "TERM_BODY": {"ASP_CONSTRUCTOR": "ASPC", "ASP_BODY": {"ASP_ID": a, "ASP_TARG_ID": t}}}
+             for a, t, _ in targets]
+    term = nodes[-1]
+    for node in reversed(nodes[:-1]):
+        term = {"TERM_CONSTRUCTOR": "bseq", "TERM_BODY": ["both_paths", node, term]}
+    args = {}
+    for a, t, extra in targets:
+        args.setdefault(a, {})[t] = {**extra, "asp_targid": t}
+    (dst / "term.json").write_text(json.dumps(term, indent=1))
+    (dst / "asp_args.json").write_text(json.dumps(args, indent=1))
+    return dst
+
+
+def term_targets(term):
+    """(asp_id, targ_id, args) per measuring ASP of a wrapped term, in order."""
+    out = []
+    for body in iter_aspc_bodies(term):
+        asp_id = body.get("ASP_ID", "")
+        if asp_id in ("generate_nonce", "hashevidence") or asp_id.startswith("prov:"):
+            continue
+        args = dict(body.get("ASP_ARGS") or {})
+        out.append((asp_id, args.pop("asp_targid", None), args))
+    return out
+
+
+def expected_et(term, evidence_et, session, signed=True, prov=True):
+    """The evidence type the synthetic CVM gives `term` over `evidence_et`."""
+    if "APPR" in term_constructors(term):
+        comps = session["Session_Context"]["ASP_Comps"]
+        hev = _evt("hashevidence", {}, evidence_et)
+        judged = {"EvidenceT_CONSTRUCTOR": "split_evt", "EvidenceT_BODY": [hev, appraise_et(evidence_et, comps)]}
+        block = _evt("prov:asp", {"asp": "generate_nonce"}, _evt("generate_nonce", {"asp_targid": "appraiser_nonce_targ", "bytes": 32}))
+        for which in reversed(("manifest", "session", "term", "evidence")):
+            block = _evt("prov:input", {"input": which}, block)
+        block = _evt("prov:self", {}, _evt("prov:version", {}, block))
+        return _evt("sig", {}, {"EvidenceT_CONSTRUCTOR": "split_evt", "EvidenceT_BODY": [block, judged]})
+    return synth_package(term_targets(term), signed, prov)
+
+
+def relabel_target(et, old, new):
+    """A dishonest site's edit: one target id in the EvidenceT, the RawEv untouched."""
+    if not isinstance(et, dict):
+        return
+    if et.get("EvidenceT_CONSTRUCTOR") == "asp_evt":
+        params = et["EvidenceT_BODY"][1]
+        if (params.get("ASP_ARGS") or {}).get("asp_targid") == old:
+            params["ASP_ARGS"]["asp_targid"] = new
+        relabel_target(et["EvidenceT_BODY"][2], old, new)
+    elif et.get("EvidenceT_CONSTRUCTOR") == "split_evt":
+        for x in et["EvidenceT_BODY"]:
+            relabel_target(x, old, new)
 
 
 def _evt(asp_id, args=None, sub=None):
@@ -81,13 +141,13 @@ def fill_rawev(et, session, nonce=None, drift=(), binding=None):
             elif sp.asp == "hashevidence":
                 raw.append(binding or b"no-binding")
             elif sp.companion:
-                raw.append(verdict_bytes(sp))
+                raw.append(verdict_bytes(sp, drift))
             else:
                 raw.append(measured_value(slot_key(sp), drift))
     return [{"RawEv": [base64.b64encode(b).decode() for b in raw]}, et], nonce
 
 
-def verdict_bytes(sp):
+def verdict_bytes(sp, drift=()):
     """A synthetic appraiser: golden_b64 must equal the value the judged
     event measured ("" = pass); nonce_appr and sig_appr always pass."""
     if sp.asp in ("nonce_appr", "sig_appr"):
@@ -97,10 +157,10 @@ def verdict_bytes(sp):
         return b"no golden"
     judged = sp.args.get("_judged_asp", "")
     key = component_id(judged, sp.args) or judged
-    return b"" if base64.b64decode(golden) == measured_value(key, sp.args.get("_drift", ())) else b"mismatch"
+    return b"" if base64.b64decode(golden) == measured_value(key, drift) else b"mismatch"
 
 
-def appraise_et(et, comps, drift=()):
+def appraise_et(et, comps):
     """What APPR gives for `et`, shaped as the CVM shapes it: each event's
     companion (REPLACE, over the original event) beside the appraisal of
     what it extended."""
@@ -108,20 +168,24 @@ def appraise_et(et, comps, drift=()):
     if c == "asp_evt":
         plc, params, sub = body
         asp_id = params["ASP_ID"]
-        args = {**(params.get("ASP_ARGS") or {}), "_judged_asp": asp_id, "_drift": list(drift)}
+        args = {**(params.get("ASP_ARGS") or {}), "_judged_asp": asp_id}
         comp = {"EvidenceT_CONSTRUCTOR": "asp_evt",
                 "EvidenceT_BODY": [plc, {"ASP_ID": comps[asp_id], "ASP_ARGS": args}, copy.deepcopy(et)]}
         if sub.get("EvidenceT_CONSTRUCTOR") == "mt_evt":
             return comp
-        return {"EvidenceT_CONSTRUCTOR": "split_evt", "EvidenceT_BODY": [comp, appraise_et(sub, comps, drift)]}
+        return {"EvidenceT_CONSTRUCTOR": "split_evt", "EvidenceT_BODY": [comp, appraise_et(sub, comps)]}
     if c == "split_evt":
-        return {"EvidenceT_CONSTRUCTOR": "split_evt", "EvidenceT_BODY": [appraise_et(body[0], comps, drift), appraise_et(body[1], comps, drift)]}
+        return {"EvidenceT_CONSTRUCTOR": "split_evt", "EvidenceT_BODY": [appraise_et(body[0], comps), appraise_et(body[1], comps)]}
     return copy.deepcopy(et)
 
 
 class FakeSummarizer(Summarizer):
     """A plain walker over the APPR branch, one Component per companion slot
-    in layout order: what the verified tool does with a theorem, for tests."""
+    in layout order, and the synthetic CVM's evidence type as a function of
+    the term: what the verified tool does with a theorem, for tests."""
+
+    def evidence_type(self, term, evidence, session):
+        return expected_et(term, evidence[1], session)
 
     def summarize(self, response, session):
         payload = response["PAYLOAD"]
@@ -138,12 +202,13 @@ class FakeSummarizer(Summarizer):
 
 
 class SynthClient(CvmClient):
-    """A synthetic CVM: measurement runs give a package of deterministic
-    values (`drift` names the keys that changed since the reference);
+    """A synthetic CVM: the package's shape is `expected_et` of the term it is
+    sent (`signed`/`prov` False give an ill-typed one); its values are
+    deterministic, `drift` naming the keys that changed since the reference;
     appraisal runs judge the request's evidence as the real one does."""
 
-    def __init__(self, targets, signed=True, prov=True, drift=(), fixed_nonce=None):
-        self.targets, self.signed, self.prov, self.drift = targets, signed, prov, set(drift)
+    def __init__(self, targets=None, signed=True, prov=True, drift=(), fixed_nonce=None):
+        self.signed, self.prov, self.drift = signed, prov, set(drift)
         self.fixed_nonce = fixed_nonce  # a broken nonce source: every measurement draws this
         self.requests = []
         self.nonces = []
@@ -151,24 +216,11 @@ class SynthClient(CvmClient):
     def run(self, manifest, request):
         self.requests.append((manifest, request))
         session = request["ATTESTATION_SESSION"]
-        if "APPR" in term_constructors(request["TERM"]):
-            return self._appraise(request, session)
-        et = synth_package(self.targets, self.signed, self.prov)
-        payload, nonce = fill_rawev(et, session, nonce=self.fixed_nonce, drift=self.drift)
-        self.nonces.append(nonce)
-        return {"TYPE": "RESPONSE", "ACTION": "RUN", "SUCCESS": True, "PAYLOAD": payload}
-
-    def _appraise(self, request, session):
         judged_raw, judged_et = request["EVIDENCE"]
-        comps = session["Session_Context"]["ASP_Comps"]
-        hev = _evt("hashevidence", {}, judged_et)
-        split = {"EvidenceT_CONSTRUCTOR": "split_evt", "EvidenceT_BODY": [hev, appraise_et(judged_et, comps, self.drift)]}
-        nonce_evt = _evt("prov:asp", {"asp": "generate_nonce"}, _evt("generate_nonce", {"asp_targid": "appraiser_nonce_targ", "bytes": 32}, split))
-        et = nonce_evt
-        for which in reversed(("manifest", "session", "term", "evidence")):
-            et = _evt("prov:input", {"input": which}, et)
-        et = _evt("sig", {}, _evt("prov:self", {}, _evt("prov:version", {}, et)))
-        binding = hashlib.sha256(b"".join(base64.b64decode(x) for x in judged_raw["RawEv"])).digest()
-        payload, nonce = fill_rawev(et, session, drift=self.drift, binding=binding)
+        et = expected_et(request["TERM"], judged_et, session, self.signed, self.prov)
+        binding = None
+        if "APPR" in term_constructors(request["TERM"]):
+            binding = hashlib.sha256(b"".join(base64.b64decode(x) for x in judged_raw["RawEv"])).digest()
+        payload, nonce = fill_rawev(et, session, nonce=None if binding else self.fixed_nonce, drift=self.drift, binding=binding)
         self.nonces.append(nonce)
         return {"TYPE": "RESPONSE", "ACTION": "RUN", "SUCCESS": True, "PAYLOAD": payload}

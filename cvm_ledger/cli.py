@@ -44,7 +44,7 @@ def print_verdict(components: List[Component]) -> int:
 
 def _publish(bundle: Bundle, ledger, config: LedgerConfig) -> int:
     if bundle.meta.role == "measurement":
-        print(publish_measurement(bundle, ledger, config).bid)
+        print(publish_measurement(bundle, ledger, config, _summarizer()).bid)
         return EXIT_OK
     rec, components = publish_appraisal(bundle, ledger, config, _summarizer())
     print(rec.bid)
@@ -52,7 +52,7 @@ def _publish(bundle: Bundle, ledger, config: LedgerConfig) -> int:
 
 
 def cmd_measure(args) -> int:
-    bundle = run_measurement(_client(), ProtocolDir.load(args.protocol_dir))
+    bundle = run_measurement(_client(), ProtocolDir.load(args.protocol_dir), _summarizer())
     if args.no_publish:
         print(bundle.write(args.out or tempfile.mkdtemp(prefix="cvm-ledger-")))
         return EXIT_OK
@@ -77,7 +77,8 @@ def cmd_provision(args) -> int:
         raise LedgerError("provision --no-publish is refused: a blessing needs the bundle in the ledger")
     config = LedgerConfig()
     ledger = open_ledger(config)
-    rec = publish_measurement(run_measurement(_client(), ProtocolDir.load(args.protocol_dir)), ledger, config)
+    summarizer = _summarizer()
+    rec = publish_measurement(run_measurement(_client(), ProtocolDir.load(args.protocol_dir), summarizer), ledger, config, summarizer)
     bless(ledger, config, rec.bid, note=args.note or "")
     print(rec.bid)
     return EXIT_OK

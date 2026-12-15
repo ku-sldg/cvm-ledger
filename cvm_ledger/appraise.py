@@ -1,8 +1,8 @@
 """
 Appraisal of a stored measurement bundle against a reference, and `attest`.
 
-    appraisal run   lseq (bseq both_paths (asp hashevidence) APPR)
-                         (lseq (prov (asp generate_nonce)) SIG)
+    appraisal run   lseq (bseq right_path (prov (asp generate_nonce))
+                               (bseq both_paths (asp hashevidence) APPR)) SIG
                     initial evidence: the judged package, every event's
                     expectation (`golden_b64`) injected from the reference's
                     slot for the same target id or prov slot name.
@@ -49,7 +49,7 @@ from .runs import (
     request_files,
     run_measurement,
 )
-from .summarizer import Component, Summarizer, component_id, overall
+from .summarizer import Component, Summarizer, component_id, overall, check_evidence_type
 
 APPRAISER_NONCE_ARGS = {"asp_targid": APPRAISER_NONCE_TARGID, "bytes": NONCE_BYTES}
 MISSING_GOLDEN_B64 = base64.b64encode(bytes(32)).decode()  # a target the reference lacks: cannot match
@@ -57,10 +57,11 @@ UNJUDGED_BY_GOLDEN = (NONCE_ASP, *SIG_ASPS)  # nonce_appr and sig_appr take no g
 
 
 def appraisal_term() -> dict:
-    """The appraiser nonce is wrapped after `APPR`, so this run's own
-    provenance block is never judged (no golden was injected for it)."""
-    return lseq(bseq("both_paths", asp("hashevidence", {}), APPR),
-                lseq(prov(asp(NONCE_ASP, dict(APPRAISER_NONCE_ARGS))), SIG))
+    """The appraiser's nonce block sits beside the appraisal on the empty
+    path: it is never judged (no golden was injected for it), and every
+    EXTEND/InNone event receives empty evidence, as the type system requires."""
+    return lseq(bseq("right_path", prov(asp(NONCE_ASP, dict(APPRAISER_NONCE_ARGS))),
+                     bseq("both_paths", asp("hashevidence", {}), APPR)), SIG)
 
 
 # ── the reference and its goldens ────────────────────────────────────────────
@@ -247,11 +248,12 @@ def run_appraisal(client: CvmClient, ledger: Ledger, bid: str, against: Optional
     return bundle
 
 
-def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger, config: LedgerConfig) -> BundleRecord:
+def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger, config: LedgerConfig,
+                     summarizer: Summarizer) -> BundleRecord:
     """The record of an appraisal bundle: the package, its verdict, what it
     judged and what it judged against. The judged bundle and the reference
-    must be in the ledger, and the request's evidence must be the judged
-    package."""
+    must be in the ledger, the request's evidence must be the judged package,
+    and the package's evidence type must be what the term yields from it."""
     meta = bundle.meta
     if meta.role != "appraisal":
         raise LedgerError(f"appraisal_record: bundle role is {meta.role}")
@@ -273,6 +275,7 @@ def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger
         raise LedgerError("appraisal package carries no appraiser nonce")
     if binding != judged.rawev_sha256:
         raise LedgerError(f"the hashevidence binding {binding[:16]}… is not the judged bundle's rawev hash")
+    check_evidence_type(bundle.payload, bundle.request["TERM"], evidence, bundle.session, summarizer)
     comp_json = canonical_json([c.model_dump(mode="json") for c in components])
     verdict = Verdict(passed=overall(components), components_total=len(components),
                       failing=[FailingComponent(targ_id=c.targ_id, appr_asp=c.appr_asp, reason=c.reason)
@@ -292,7 +295,7 @@ def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger
 def publish_appraisal(bundle: Bundle, ledger: Ledger, config: LedgerConfig, summarizer: Summarizer
                       ) -> Tuple[BundleRecord, List[Component]]:
     components = interpret(bundle, summarizer)
-    rec = appraisal_record(bundle, components, ledger, config)
+    rec = appraisal_record(bundle, components, ledger, config, summarizer)
     ledger.commit_bundles([rec])
     return rec, components
 
@@ -307,6 +310,6 @@ def attest(client: CvmClient, ledger: Ledger, config: LedgerConfig, summarizer: 
            against: Optional[str] = None) -> Tuple[BundleRecord, BundleRecord, List[Component]]:
     """`attest`: measure, publish, appraise. The measurement stands in the
     ledger even when its appraisal cannot be run."""
-    measurement = publish_measurement(run_measurement(client, protocol), ledger, config)
+    measurement = publish_measurement(run_measurement(client, protocol, summarizer), ledger, config, summarizer)
     appraisal, components = appraise(client, ledger, config, summarizer, measurement.bid, against)
     return measurement, appraisal, components

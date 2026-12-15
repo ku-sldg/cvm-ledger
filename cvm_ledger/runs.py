@@ -25,6 +25,7 @@ from typing import Any, Dict, Optional, Tuple
 from .bundle_dir import Bundle
 from .common import EvidenceLayoutError, LedgerError, canonical_json
 from .config import LedgerConfig, load_appraiser_id, tool_version
+from .summarizer import Summarizer, check_evidence_type
 from .copland import empty_evidence
 from .cvm import CvmClient, ProtocolDir
 from .ledger import (
@@ -189,9 +190,10 @@ def record_env(config: LedgerConfig) -> Dict[str, str]:
                 appraiser_id=config.appraiser_id or load_appraiser_id(config.state_dir))
 
 
-def describe(bundle: Bundle) -> PackageDescription:
+def describe(bundle: Bundle, summarizer: Summarizer) -> PackageDescription:
     """The package laid out under the session it was sent. The convention:
-    every bundle carries a nonce and a signature; one without is refused."""
+    every bundle carries a nonce and a signature; one without is refused, and
+    so is one whose evidence type is not what its term and input evidence yield."""
     try:
         desc = describe_package(bundle.payload, bundle.session)
     except EvidenceLayoutError as e:
@@ -200,6 +202,7 @@ def describe(bundle: Bundle) -> PackageDescription:
         raise LedgerError("package carries no generate_nonce event")
     if desc.signature is None:
         raise LedgerError("package carries no signature event: every bundle is signed")
+    check_evidence_type(bundle.payload, bundle.request["TERM"], bundle.request["EVIDENCE"], bundle.session, summarizer)
     return desc
 
 
@@ -217,21 +220,21 @@ def measurement_record(bundle: Bundle, desc: PackageDescription, ledger: Ledger,
 # ── the acts ─────────────────────────────────────────────────────────────────
 
 
-def run_measurement(client: CvmClient, protocol: ProtocolDir) -> Bundle:
+def run_measurement(client: CvmClient, protocol: ProtocolDir, summarizer: Summarizer) -> Bundle:
     """Run the wrapped term on the CVM; the bundle is described, not judged."""
     lp = ledger_protocol(protocol)
     request = measurement_request(lp)
     response = client.run(lp.manifest, request)
     bundle = Bundle.of_run(protocol.protocol_id, lp.manifest, request, response)
-    describe(bundle)
+    describe(bundle, summarizer)
     return bundle
 
 
-def publish_measurement(bundle: Bundle, ledger: Ledger, config: LedgerConfig) -> BundleRecord:
+def publish_measurement(bundle: Bundle, ledger: Ledger, config: LedgerConfig, summarizer: Summarizer) -> BundleRecord:
     """`bundle/<bid>` in one transaction; the same package gives the same bid
     and is refused the second time."""
     if bundle.meta.role != "measurement":
         raise LedgerError(f"publish_measurement: bundle role is {bundle.meta.role}")
-    rec = measurement_record(bundle, describe(bundle), ledger, config)
+    rec = measurement_record(bundle, describe(bundle, summarizer), ledger, config)
     ledger.commit_bundles([rec])
     return rec

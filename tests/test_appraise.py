@@ -29,7 +29,7 @@ from cvm_ledger.prov import bless, show
 from cvm_ledger.runs import publish_measurement, run_measurement, term_constructors
 from cvm_ledger.summarizer import SummaryError, VerifiedSummarizer
 
-from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir
+from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir, synth_protocol_dir
 
 TARGETS = [("hashfile", "a_targ", {"filepath": "/a"}), ("hashfile", "b_targ", {"filepath": "/b"})]
 ALL_KEYS = {"self", "version", "input:manifest", "input:session", "input:term", "input:evidence",
@@ -38,7 +38,7 @@ ALL_KEYS = {"self", "version", "input:manifest", "input:session", "input:term", 
 
 @pytest.fixture
 def proto(tmp_path) -> ProtocolDir:
-    return ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
+    return ProtocolDir.load(synth_protocol_dir(tmp_path / "l1a", TARGETS))
 
 
 @pytest.fixture
@@ -59,7 +59,7 @@ def summ() -> FakeSummarizer:
 
 def provision(ledger, config, proto, client=None):
     client = client or SynthClient(TARGETS)
-    rec = publish_measurement(run_measurement(client, proto), ledger, config)
+    rec = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     bless(ledger, config, rec.bid, note="ref")
     return rec
 
@@ -72,7 +72,7 @@ def test_reference_selection(proto, config, ledger):
         reference(ledger, "l1a")
     r1 = provision(ledger, config, proto)
     assert reference(ledger, "l1a") == (f"blessing/{r1.bid}", r1)
-    r2 = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    r2 = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     assert reference(ledger, "l1a", r2.bid) == (f"bundle/{r2.bid}", r2)
     assert reference(ledger, "l1a", f"blessing/{r1.bid}")[0] == f"blessing/{r1.bid}"
     with pytest.raises(LedgerError, match="no blessing at"):
@@ -95,7 +95,7 @@ def test_goldens_come_from_the_reference_slots(proto, config, ledger):
 
 
 def test_inject_goldens_covers_every_judged_event(proto):
-    bundle = run_measurement(SynthClient(TARGETS), proto)
+    bundle = run_measurement(SynthClient(TARGETS), proto, FakeSummarizer())
     et = inject_goldens(bundle.payload[1], {"a_targ": "QQ==", "self": "Uw=="})
     seen = {}
 
@@ -120,8 +120,8 @@ def test_appraisal_term_shape():
     t = appraisal_term()
     assert {"APPR", "SIG", "prov", "bseq", "lseq"} <= term_constructors(t)
     ids = [b["ASP_ID"] for b in iter_aspc_bodies(t)]
-    assert ids == ["hashevidence", "generate_nonce"]
-    assert list(iter_aspc_bodies(t))[1]["ASP_ARGS"]["asp_targid"] == "appraiser_nonce_targ"
+    assert ids == ["generate_nonce", "hashevidence"]  # the nonce block beside the appraisal, on the empty path
+    assert list(iter_aspc_bodies(t))[0]["ASP_ARGS"]["asp_targid"] == "appraiser_nonce_targ"
 
 
 # ── appraise ─────────────────────────────────────────────────────────────────
@@ -130,7 +130,7 @@ def test_appraisal_term_shape():
 def test_appraise_passes_an_unchanged_measurement(proto, config, ledger, summ):
     r1 = provision(ledger, config, proto)
     client = SynthClient(TARGETS)
-    r2 = publish_measurement(run_measurement(client, proto), ledger, config)
+    r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     rec, components = appraise(client, ledger, config, summ, r2.bid)
     assert rec.role == "appraisal" and rec.protocol_id == "l1a" and rec.verdict.passed
     assert rec.verdict.components_total == len(components) == 13  # sig, 6 prov, nonce and its prov:asp, 2 x (prov:asp, hashfile)
@@ -155,26 +155,26 @@ def test_appraise_passes_an_unchanged_measurement(proto, config, ledger, summ):
 def test_appraise_fails_a_drifted_target_and_a_rebuilt_asp(proto, config, ledger, summ):
     provision(ledger, config, proto)
     drifted = SynthClient(TARGETS, drift={"a_targ"})
-    r2 = publish_measurement(run_measurement(drifted, proto), ledger, config)
+    r2 = publish_measurement(run_measurement(drifted, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     rec, components = appraise(drifted, ledger, config, summ, r2.bid)
     assert not rec.verdict.passed
     assert [(f.targ_id, f.appr_asp, f.reason) for f in rec.verdict.failing] == [("a_targ", "goldenbytes_appr", "mismatch")]
     assert show(ledger, r2.bid)["judged_by"][0]["passed"] is False
     rebuilt = SynthClient(TARGETS, drift={"asp:hashfile"})
-    r3 = publish_measurement(run_measurement(rebuilt, proto), ledger, config)
+    r3 = publish_measurement(run_measurement(rebuilt, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     rec3, _ = appraise(rebuilt, ledger, config, summ, r3.bid)
     assert [f.targ_id for f in rec3.verdict.failing] == ["asp:hashfile"] * 2  # once per dispatch
 
 
 def test_appraise_refusals(proto, config, ledger, summ):
     client = SynthClient(TARGETS)
-    r1 = publish_measurement(run_measurement(client, proto), ledger, config)
+    r1 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     with pytest.raises(LedgerError, match="no blessing"):
         run_appraisal(client, ledger, r1.bid)
     with pytest.raises(LedgerError, match="its own reference"):
         run_appraisal(client, ledger, r1.bid, against=r1.bid)
     bless(ledger, config, r1.bid)
-    r2 = publish_measurement(run_measurement(client, proto), ledger, config)
+    r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     rec, _ = appraise(client, ledger, config, summ, r2.bid)
     with pytest.raises(LedgerError, match="only measurements are appraised"):
         run_appraisal(client, ledger, rec.bid)
@@ -182,10 +182,10 @@ def test_appraise_refusals(proto, config, ledger, summ):
         run_appraisal(client, ledger, "0" * 64)
 
 
-def test_a_reference_without_a_target_fails_that_target(proto, config, ledger, summ):
-    provision(ledger, config, proto, SynthClient(TARGETS[:1]))
+def test_a_reference_without_a_target_fails_that_target(proto, config, ledger, summ, tmp_path):
+    provision(ledger, config, ProtocolDir.load(synth_protocol_dir(tmp_path / "ref" / "l1a", TARGETS[:1])))
     client = SynthClient(TARGETS)
-    r2 = publish_measurement(run_measurement(client, proto), ledger, config)
+    r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     rec, _ = appraise(client, ledger, config, summ, r2.bid)
     assert [(f.targ_id, f.reason) for f in rec.verdict.failing] == [("b_targ", "mismatch")]
     assert rec.golden_provenance[0].targets == sorted(ALL_KEYS)  # asked for; the reference had no answer
@@ -195,18 +195,18 @@ def test_a_broken_nonce_source_is_an_incident_and_taints_the_reference(proto, co
     import secrets
     nonce = secrets.token_bytes(32)
     broken = SynthClient(TARGETS, fixed_nonce=nonce)
-    r1 = publish_measurement(run_measurement(broken, proto), ledger, config)
+    r1 = publish_measurement(run_measurement(broken, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     bless(ledger, config, r1.bid)
     broken.drift = {"a_targ"}  # a legitimately different measurement, same nonce
     with pytest.raises(NonceReuseError, match="replay") as ei:
-        publish_measurement(run_measurement(broken, proto), ledger, config)
+        publish_measurement(run_measurement(broken, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     inc = ledger.incidents_of(r1.bid)
     assert len(inc) == 1 and ei.value.incident_key == f"nonce_reuse/{r1.bid}/{inc[0].incoming.rawev_sha256}"
     assert inc[0].existing.appraiser_id == "ap-test"
     assert ledger.blobs.get(inc[0].incoming.blob) is not None  # the refused package is archived
     assert show(ledger, r1.bid)["incidents"][0]["kind"] == "nonce_reuse"
     # the tainted bundle no longer serves as the reference
-    r2 = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    r2 = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     with pytest.raises(LedgerError, match="nonce-reuse incident"):
         appraise(SynthClient(TARGETS), ledger, config, summ, r2.bid)
     with pytest.raises(LedgerError, match="nonce-reuse incident"):
@@ -219,7 +219,7 @@ def test_a_broken_nonce_source_is_an_incident_and_taints_the_reference(proto, co
 def test_appraisal_bundle_dir_round_trips_through_publish(proto, config, ledger, summ, tmp_path):
     r1 = provision(ledger, config, proto)
     client = SynthClient(TARGETS, drift={"b_targ"})
-    r2 = publish_measurement(run_measurement(client, proto), ledger, config)
+    r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     bundle = run_appraisal(client, ledger, r2.bid, against=r1.bid)
     assert bundle.meta.role == "appraisal" and bundle.meta.judged == r2.bid and bundle.meta.against == f"bundle/{r1.bid}"
     components = interpret(bundle, summ)
@@ -246,7 +246,7 @@ def test_appraisal_bundle_dir_round_trips_through_publish(proto, config, ledger,
 def test_publish_refuses_an_appraisal_whose_judged_bundle_is_elsewhere(proto, config, ledger, summ, tmp_path):
     r1 = provision(ledger, config, proto)
     client = SynthClient(TARGETS)
-    r2 = publish_measurement(run_measurement(client, proto), ledger, config)
+    r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     bundle = run_appraisal(client, ledger, r2.bid)
     other = FileLedger(tmp_path / "other")
     with pytest.raises(LedgerError, match="not in the ledger"):
@@ -256,12 +256,12 @@ def test_publish_refuses_an_appraisal_whose_judged_bundle_is_elsewhere(proto, co
 def test_verified_summarizer_fails_closed_without_the_binary(proto, config, ledger):
     r1 = provision(ledger, config, proto)
     client = SynthClient(TARGETS)
-    r2 = publish_measurement(run_measurement(client, proto), ledger, config)
+    r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     bundle = run_appraisal(client, ledger, r2.bid)
     with pytest.raises(SummaryError, match="not found"):
         interpret(bundle, VerifiedSummarizer("/nonexistent/copland_evidence_tools"))
     with pytest.raises(LedgerError, match="role is measurement"):
-        interpret(run_measurement(client, proto), FakeSummarizer())
+        interpret(run_measurement(client, proto, FakeSummarizer()), FakeSummarizer())
 
 
 # ── attest ───────────────────────────────────────────────────────────────────

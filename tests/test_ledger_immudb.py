@@ -119,15 +119,15 @@ def test_a_file_ledger_merges_into_immudb_and_back(ledger, tmp_path):
     from cvm_ledger.prov import bless
     from cvm_ledger.runs import fetch_package, publish_measurement, run_measurement
     from cvm_ledger.sync import references, sync
-    from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir
+    from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir, synth_protocol_dir
     from cvm_ledger.cvm import ProtocolDir
 
     targets = [("hashfile", "a_targ", {"filepath": "/a"})]
-    proto = ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
+    proto = ProtocolDir.load(synth_protocol_dir(tmp_path / "l1a", targets))
     cfg = LedgerConfig(ledger_dir=str(tmp_path / "site"), state_dir=str(tmp_path / "site-state"),
                        password="unused", appraiser_id="ap-site0000", verify_key_path="/nonexistent.pem")
     site = FileLedger(cfg.ledger_dir)
-    ref = publish_measurement(run_measurement(SynthClient(targets), proto), site, cfg)
+    ref = publish_measurement(run_measurement(SynthClient(targets), proto, FakeSummarizer()), site, cfg, FakeSummarizer())
     bless(site, cfg, ref.bid, supersedes=[h.bundle_bid for h in ledger.blessing_heads("l1a")])
     m, ap, _ = attest(SynthClient(targets), site, cfg, FakeSummarizer(), proto)
 
@@ -152,7 +152,7 @@ def test_immudb_to_immudb_merge_by_locator(immudb_server, tmp_path):
     from cvm_ledger.prov import bless
     from cvm_ledger.runs import fetch_package, publish_measurement, run_measurement
     from cvm_ledger.sync import open_locator, references, sync
-    from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir
+    from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir, synth_protocol_dir
 
     host, port, user, pw = immudb_server["host"], immudb_server["port"], immudb_server["user"], immudb_server["password"]
     for db in ("mergesrc", "mergedst"):  # the fixture's user is granted on both
@@ -164,8 +164,8 @@ def test_immudb_to_immudb_merge_by_locator(immudb_server, tmp_path):
     assert isinstance(src, ImmudbLedger) and src.db_name() == "mergesrc" and dst.db_name() == "mergedst"
 
     targets = [("hashfile", "a_targ", {"filepath": "/a"})]
-    proto = ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
-    ref = publish_measurement(run_measurement(SynthClient(targets), proto), src, base)
+    proto = ProtocolDir.load(synth_protocol_dir(tmp_path / "l1a", targets))
+    ref = publish_measurement(run_measurement(SynthClient(targets), proto, FakeSummarizer()), src, base, FakeSummarizer())
     bless(src, base, ref.bid, note="site reference")
     m, ap, _ = attest(SynthClient(targets), src, base, FakeSummarizer(), proto)
     assert src.state()["tx_id"] >= 4
@@ -198,7 +198,7 @@ def test_an_immudb_ledger_backs_up_to_a_git_clone(immudb_server, tmp_path):
     from cvm_ledger.prov import bless
     from cvm_ledger.runs import publish_measurement, run_measurement
     from cvm_ledger.sync import backup
-    from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir
+    from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir, synth_protocol_dir
 
     bare = tmp_path / "B.git"
     subprocess.run(["git", "init", "--bare", "--quiet", str(bare)], check=True)
@@ -208,9 +208,9 @@ def test_an_immudb_ledger_backs_up_to_a_git_clone(immudb_server, tmp_path):
                        verify_key_path="/nonexistent.pem", backup=f"git:{tmp_path / 'B'}")
     ImmudbLedger.bootstrap(cfg)
     ledger = ImmudbLedger(cfg)
-    proto = ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
     targets = [("hashfile", "a_targ", {"filepath": "/a"})]
-    ref = publish_measurement(run_measurement(SynthClient(targets), proto), ledger, cfg)
+    proto = ProtocolDir.load(synth_protocol_dir(tmp_path / "l1a", targets))
+    ref = publish_measurement(run_measurement(SynthClient(targets), proto, FakeSummarizer()), ledger, cfg, FakeSummarizer())
     bless(ledger, cfg, ref.bid, supersedes=[h.bundle_bid for h in ledger.blessing_heads("l1a")])
     attest(SynthClient(targets), ledger, cfg, FakeSummarizer(), proto)
     rep = backup(ledger, cfg)
