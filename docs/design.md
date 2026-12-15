@@ -258,9 +258,12 @@ two of them.
 reading and one commit plus `git push` after writing, so each push is one
 reviewable commit and `git log` is the push history. No records-as-files
 tree and no `mirror` record: the chain is the witness. Each journal line
-written by a sync carries `from: {db, tx_first, tx_last, head}` naming the
-source and the transactions it replayed. The repository is private: packages
-may carry raw model bytes.
+written by a sync carries `from: {db, tx, head}` naming the source ledger,
+the source transaction it replays and the source head at the time, inside
+the chain hash. A push rejected because the remote moved leaves the commit
+local and says to rerun; the next sync fast-forwards first, and the replay
+is idempotent. The repository is private: packages may carry raw model
+bytes.
 
 ### Sync
 
@@ -326,14 +329,13 @@ not a verdict: the first package may be the attacker's, and the ledger keeps
 both so the operator can decide. A bundle with an incident against it is
 refused as a reference, and `show` prints its incidents.
 
-### Build order
+### Build order (all landed 2026-12-15)
 
 1. `nonce_reuse`: the record, the distinction in `commit_bundles`, `show`,
    reference refusal.
-2. The blessing chain: `supersedes`, head and fork logic, `bless --supersedes`,
-   fixtures re-recorded.
+2. The blessing chain: `supersedes`, head and fork logic, `bless --supersedes`.
 3. `sync.py` with the file and immudb backends; `push`, `pull`, locators.
-4. `GitLedger`.
+4. `GitLedger`. The scenario below runs on the real CVM as a smoke test.
 
 ### Scenario
 

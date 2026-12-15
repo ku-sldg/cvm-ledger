@@ -14,12 +14,19 @@ pybb keeps its own ledger layer (design doc, section 7).
 ```bash
 cvm-ledger measure   <protocol-dir> [--no-publish [-o <bundle-dir>]]
 cvm-ledger publish   <bundle-dir>
-cvm-ledger bless     <bid> [--note ...]
+cvm-ledger bless     <bid> [--note ...] [--supersedes <bid>...]
 cvm-ledger provision <protocol-dir> [--note ...]
 cvm-ledger appraise  <bid> [--against <bid>|blessing/<bid>] [--no-publish [-o <bundle-dir>]]
 cvm-ledger attest    <protocol-dir> [--against ...]
 cvm-ledger show      <bid>
+cvm-ledger push      <ledger>
+cvm-ledger pull      <ledger> [--protocol <id>...]
 ```
+
+A ledger is named by a locator: a directory (file backend), `immudb://user@host:port/db`,
+or `git:<clone path>` (a file ledger kept in a git clone; `push` commits and
+pushes, `pull` fast-forwards first). `push` replays this ledger into the other;
+`pull` takes the named protocols' blessing chains and bundles, or everything.
 
 Exit codes: 0 pass, 1 a failing verdict, 2 an error or refusal.
 

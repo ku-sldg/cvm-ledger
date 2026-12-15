@@ -116,3 +116,58 @@ def test_attest_and_appraise_against_the_blessing(env, capsys):
     rec = json.loads(capsys.readouterr().out)["record"]
     assert rec["verdict"]["passed"] is False and rec["verdict"]["failing"][0]["targ_id"] == env["edited_targ"]
     assert rec["golden_provenance"][0]["ref"] == f"bundle/{ref}"
+
+
+def test_scenario_three_sites_and_a_git_remote(env, tmp_path, monkeypatch, capsys):
+    """Section 12's scenario on the real CVM: C provisions and pushes to R;
+    A pulls, attests, pushes back; C mirrors; a fresh D restores from R."""
+    import subprocess
+
+    from cvm_ledger.ledger_git import GitLedger
+
+    def site(name):
+        monkeypatch.setenv("CVM_LEDGER_DIR", str(tmp_path / name))
+        monkeypatch.setenv("CVM_LEDGER_STATE_DIR", str(tmp_path / f"{name}-state"))
+
+    def run(*argv):
+        code = main(list(argv))
+        out = capsys.readouterr()
+        return code, out.out.strip().splitlines(), out.err
+
+    bare = tmp_path / "R.git"
+    subprocess.run(["git", "init", "--bare", "--quiet", str(bare)], check=True)
+    for who in ("c", "a", "d"):
+        subprocess.run(["git", "clone", "--quiet", str(bare), str(tmp_path / f"R-{who}")], check=True, capture_output=True)
+
+    site("c")
+    code, out, _ = run("provision", env["proto"], "--note", "golden")
+    assert code == 0
+    ref = out[0]
+    code, out, _ = run("push", f"git:{tmp_path / 'R-c'}")
+    assert code == 0 and "2 of 2 transactions written" in out[0] and out[1].startswith("committed")
+
+    site("a")
+    code, out, _ = run("pull", f"git:{tmp_path / 'R-a'}", "--protocol", "l1a")
+    assert code == 0 and "2 of 2 transactions written, 2 records" in out[0]
+    code, out, _ = run("attest", env["proto"])
+    assert code == 0 and out[2] == "verdict: pass (17 components)"
+    mbid, abid = out[0], out[1]
+    assert FileLedger(tmp_path / "a").get(abid).golden_provenance[0].ref == f"blessing/{ref}"
+    code, out, _ = run("push", f"git:{tmp_path / 'R-a'}")
+    assert code == 0 and "2 of 4 transactions written, 3 records, 2 already present" in out[0]
+
+    site("c")
+    code, out, _ = run("pull", f"git:{tmp_path / 'R-c'}")  # everything: C mirrors what A pushed
+    assert code == 0 and "2 of 4 transactions written, 3 records" in out[0]
+    c = FileLedger(tmp_path / "c")
+    assert c.appraisals_of(mbid)[0].bid == abid and c.get(abid).verdict.passed
+
+    site("d")
+    code, out, _ = run("pull", f"git:{tmp_path / 'R-d'}")
+    assert code == 0 and "4 of 4 transactions written, 5 records" in out[0]
+    d = FileLedger(tmp_path / "d")
+    assert d.verify_chain() == 4 and d.head_blessing("l1a").bundle_bid == ref
+    code, out, _ = run("show", abid)
+    assert code == 0 and json.loads("\n".join(out))["record"]["inputs"][0]["bid"] == mbid
+    r = GitLedger(tmp_path / "R-d")
+    assert len(r.log()) == 2 and all("sync from" in line for line in r.log())
