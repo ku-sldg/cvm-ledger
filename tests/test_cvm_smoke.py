@@ -214,3 +214,22 @@ def test_the_evidence_type_is_recomputed_by_the_verified_tool(env, capsys, tmp_p
     report = sync(site, led, ingest=Ingest(CvmSubprocessClient(), summ, LedgerConfig()))
     assert not report.ok and "evidence type is not what its term and input evidence yield" in report.stopped
     assert len(led.bundles()) == 3 and not led.exists(f"bundle/{site.bundles()[0].bid}")  # the reference, the attest pair; nothing merged
+
+
+def test_the_cvm_runs_an_ill_typed_term_that_the_ledger_refuses(env, tmp_path):
+    """Two hashfiles in sequence: eval types it and the CVM packages it, but
+    typeof (tc_extend_in_none) does not, so the ledger refuses before running."""
+    from cvm_ledger.cvm import CvmSubprocessClient, ProtocolDir
+    from cvm_ledger.runs import ledger_protocol, measurement_request, run_measurement
+    from cvm_ledger.summarizer import IllTypedTerm, VerifiedSummarizer
+    from helpers import synth_protocol_dir
+    from pathlib import Path
+
+    args = json.loads((Path(env["proto"]) / "asp_args.json").read_text())["hashfile"]
+    targets = [("hashfile", t, {"filepath": a["filepath"], "env_var": a["env_var"]}) for t, a in list(args.items())[:2]]
+    proto = ProtocolDir.load(synth_protocol_dir(tmp_path / "seq", targets, seq="lseq"))
+    lp = ledger_protocol(proto)
+    response = CvmSubprocessClient().run(lp.manifest, measurement_request(lp))
+    assert response["SUCCESS"]  # the CVM has no objection
+    with pytest.raises(IllTypedTerm):
+        run_measurement(CvmSubprocessClient(), proto, VerifiedSummarizer(CvmConfig().evidence_tools))

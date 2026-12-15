@@ -14,7 +14,7 @@ from cvm_ledger.copland import bare_term, iter_aspc_bodies
 from cvm_ledger.cvm import CvmClient
 from cvm_ledger.ledger import slot_layout
 from cvm_ledger.runs import term_constructors
-from cvm_ledger.summarizer import Component, Summarizer, component_id, decode_verdict
+from cvm_ledger.summarizer import Component, Summarizer, SummaryError, component_id, decode_verdict
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -34,9 +34,10 @@ def bare_protocol_dir(src: Path, dst: Path) -> Path:
     return dst
 
 
-def synth_protocol_dir(dst: Path, targets, src: Path = FIXTURES / "temp_control_aadl_slang_l1a") -> Path:
+def synth_protocol_dir(dst: Path, targets, src: Path = FIXTURES / "temp_control_aadl_slang_l1a", seq: str = "bseq") -> Path:
     """A protocol dir measuring `targets` [(asp_id, targ_id, args)]: a
-    both_paths chain of ASPs, under the l1a session and manifest."""
+    both_paths chain of ASPs (or, `seq="lseq"`, an ill-typed sequence of
+    them), under the l1a session and manifest."""
     dst.mkdir(parents=True)
     for name in ("session.json", "manifest.json"):
         shutil.copy(src / name, dst / name)
@@ -44,7 +45,7 @@ def synth_protocol_dir(dst: Path, targets, src: Path = FIXTURES / "temp_control_
              for a, t, _ in targets]
     term = nodes[-1]
     for node in reversed(nodes[:-1]):
-        term = {"TERM_CONSTRUCTOR": "bseq", "TERM_BODY": ["both_paths", node, term]}
+        term = {"TERM_CONSTRUCTOR": seq, "TERM_BODY": ["both_paths", node, term] if seq == "bseq" else [node, term]}
     args = {}
     for a, t, extra in targets:
         args.setdefault(a, {})[t] = {**extra, "asp_targid": t}
@@ -179,12 +180,35 @@ def appraise_et(et, comps):
     return copy.deepcopy(et)
 
 
+def _innone_over_evidence(term, session, empty=True):
+    """Does some EXTEND/InNone ASP of `term` receive non-empty evidence? The
+    one rule of typeof that eval lacks, over the shapes the tests use."""
+    types = session["Session_Context"]["ASP_Types"]
+    c, body = term["TERM_CONSTRUCTOR"], term["TERM_BODY"]
+    if c == "asp":
+        if body["ASP_CONSTRUCTOR"] != "ASPC":
+            return False
+        t = types.get(body["ASP_BODY"]["ASP_ID"], {}).get("FWD", {})
+        return not empty and t.get("FWD") == "EXTEND" and t.get("EvInSig") == "NONE"
+    if c == "prov":
+        return _innone_over_evidence(body, session, empty)
+    if c == "lseq":
+        return _innone_over_evidence(body[0], session, empty) or _innone_over_evidence(body[1], session, False)
+    if c == "bseq":
+        sp, l, r = body
+        return (_innone_over_evidence(l, session, empty and sp in ("left_path", "both_paths") or sp in ("right_path", "no_path"))
+                or _innone_over_evidence(r, session, empty and sp in ("right_path", "both_paths") or sp in ("left_path", "no_path")))
+    return False
+
+
 class FakeSummarizer(Summarizer):
     """A plain walker over the APPR branch, one Component per companion slot
     in layout order, and the synthetic CVM's evidence type as a function of
     the term: what the verified tool does with a theorem, for tests."""
 
     def evidence_type(self, term, evidence, session):
+        if _innone_over_evidence(term, session):
+            raise SummaryError("typecheck failed: Type checking failed")  # tc_extend_in_none
         return expected_et(term, evidence[1], session)
 
     def summarize(self, response, session):

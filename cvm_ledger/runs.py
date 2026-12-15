@@ -25,7 +25,7 @@ from typing import Any, Dict, Optional, Tuple
 from .bundle_dir import Bundle
 from .common import EvidenceLayoutError, LedgerError, canonical_json
 from .config import LedgerConfig, load_appraiser_id, tool_version
-from .summarizer import Summarizer, check_evidence_type
+from .summarizer import Summarizer, check_evidence_type, check_term_typed
 from .copland import empty_evidence
 from .cvm import CvmClient, ProtocolDir
 from .ledger import (
@@ -224,6 +224,7 @@ def run_measurement(client: CvmClient, protocol: ProtocolDir, summarizer: Summar
     """Run the wrapped term on the CVM; the bundle is described, not judged."""
     lp = ledger_protocol(protocol)
     request = measurement_request(lp)
+    check_term_typed(request["TERM"], request["EVIDENCE"], request["ATTESTATION_SESSION"], summarizer)
     response = client.run(lp.manifest, request)
     bundle = Bundle.of_run(protocol.protocol_id, lp.manifest, request, response)
     describe(bundle, summarizer)

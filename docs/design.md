@@ -246,9 +246,18 @@ show      <abid2>           -> verdict and prov view
 - Moving `merge_prov_context` from the CVM into copland-spec so evidence-tools'
   `TypeCheck` merges the built-in `prov:*` types as the CVM does; the ledger's
   sessions already carry them.
-- Relaxing `tc_extend_in_none` in copland-spec's TypeSys, which refuses an
-  EXTEND/InNone ASP over non-empty evidence while the CVM's `eval` accepts
-  it; the appraisal term was reshaped around the rule instead (section 13).
+- The CVM runs ill-typed terms. `typeof` (copland-spec TypeSys, which the
+  verified summary and `TypeCheck` both rest on) refuses an EXTEND/InNone
+  ASP over non-empty evidence (`tc_extend_in_none`); `eval`, which the
+  CVM's evidence-type theorem is about, has no such rule, and the CVM has
+  no intake type check. Confirmed 2026-12-15: `lseq hashfile hashfile`
+  runs on the CVM to a signed 13-slot package that the tool will not type.
+  Options: relax the rule (Will's type system; the summary's correctness
+  proof rests on it), type-check at CVM intake so every package is
+  well-typed by construction, or leave `typeof` as the discipline term
+  authors meet. The ledger takes the third for now (section 13); a
+  `typeof`-implies-`eval` soundness theorem would bridge the two under any
+  option, and none exists in the current TypeSys.
 
 ## 11. Risks
 
@@ -559,6 +568,10 @@ management, not on the label.
   `lseq (bseq right_path (prov (asp generate_nonce)) (bseq both_paths (asp hashevidence) APPR)) SIG`:
   the nonce block beside the appraisal on the empty path. The `eval` /
   `typeof` disagreement is noted for copland-spec (section 10).
+  Since the CVM runs ill-typed terms, the ledger types the wrapped term
+  before every measurement run (`check_term_typed`): an ill-typed protocol
+  term is refused with its reason and no run is spent. HAMR's
+  `bseq both_paths` chains all type; an `lseq` of InNone ASPs does not.
 - **The already-judged skip reads a label.** `appraise_locally` skips a
   measurement when an appraisal of it carries this host's `appraiser_id`. A
   pusher who labels an appraisal with the receiving host's id suppresses the

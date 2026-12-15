@@ -102,6 +102,22 @@ def check_evidence_type(payload: list, term: dict, evidence: list, session: dict
         raise EvidenceTypeMismatch("the package's evidence type is not what its term and input evidence yield")
 
 
+class IllTypedTerm(LedgerError):
+    pass
+
+
+def check_term_typed(term: dict, evidence: list, session: dict, summarizer: Summarizer) -> dict:
+    """The CVM runs any term; the type system (which the summary and the type
+    check rest on) refuses some, e.g. an EXTEND/InNone ASP over non-empty
+    evidence. Ask before a run is spent."""
+    try:
+        return summarizer.evidence_type(term, evidence, session)
+    except SummaryError as e:
+        raise IllTypedTerm("the term has no evidence type under its session, so no package of it could be "
+                           "summarized or type-checked (an EXTEND/InNone ASP such as hashfile or generate_nonce "
+                           f"must receive empty evidence: sequence them with bseq, not lseq); {e}") from e
+
+
 class VerifiedSummarizer(Summarizer):
     def __init__(self, binary: str, timeout_s: int = 300):
         self.binary, self.timeout_s = binary, timeout_s

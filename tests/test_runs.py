@@ -253,3 +253,14 @@ def test_show_reads_the_record_and_what_is_derived(proto, config, ledger):
     bless(ledger, config, r1.bid, note="ref")
     assert show(ledger, r1.bid)["blessed"]["note"] == "ref"
     json.dumps(out)  # printable
+
+
+def test_an_ill_typed_protocol_term_is_refused_before_the_cvm_runs(tmp_path):
+    """The CVM runs any term; the type system refuses an EXTEND/InNone ASP
+    over non-empty evidence. The ledger asks first, so no run is spent."""
+    from cvm_ledger.summarizer import IllTypedTerm
+    proto = ProtocolDir.load(synth_protocol_dir(tmp_path / "l1a", TARGETS, seq="lseq"))
+    client = SynthClient(TARGETS)
+    with pytest.raises(IllTypedTerm, match="no evidence type under its session"):
+        run_measurement(client, proto, FakeSummarizer())
+    assert client.requests == []
