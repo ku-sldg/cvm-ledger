@@ -64,14 +64,15 @@ def test_history_is_in_tx_order_and_skips_sql_internals(ledger):
     assert set(ledger.scan_prefix(f"judged_by/{pairs[0][0].bid}/")) == {f"judged_by/{pairs[0][0].bid}/{pairs[0][1].bid}"}
 
 
-def test_latest_blessing_follows_ledger_order(ledger):
+def test_head_blessing_follows_the_chain_not_ledger_order(ledger):
     m1, _ = _pair()
     m2, _ = _pair()
     ledger.commit_bundles([m1])
     ledger.commit_bundles([m2])
-    ledger.commit_blessing(BlessingRecord(bundle_bid=m2.bid, protocol_id="proto"))
-    ledger.commit_blessing(BlessingRecord(bundle_bid=m1.bid, protocol_id="proto"))
-    assert ledger.latest_blessing("proto").bundle_bid == m1.bid  # blessed last, whatever the bid order
+    heads = [h.bundle_bid for h in ledger.blessing_heads("proto")]  # the shared ledger may hold earlier blessings
+    ledger.commit_blessing(BlessingRecord(bundle_bid=m2.bid, protocol_id="proto", supersedes=heads))
+    ledger.commit_blessing(BlessingRecord(bundle_bid=m1.bid, protocol_id="proto", supersedes=[m2.bid]))
+    assert ledger.head_blessing("proto").bundle_bid == m1.bid  # it superseded the other, whatever the order
 
 
 def test_sql_mirror_rows_match_kv_content_hashes(ledger):

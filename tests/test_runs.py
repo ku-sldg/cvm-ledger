@@ -225,9 +225,21 @@ def test_bless_needs_a_measurement_with_provenance(proto, config, ledger):
                                                  "hashfile": prov_view_of(ledger, r1.bid).asps["hashfile"]}
     assert prov_view_of(ledger, r1.bid).cvm_version == "0.6.0-test"
     b = bless(ledger, config, r1.bid, note="first")
-    assert b.protocol_id == "l1a" and b.appraiser_id == "ap-test" and ledger.latest_blessing("l1a").bundle_bid == r1.bid
+    assert b.protocol_id == "l1a" and b.appraiser_id == "ap-test" and ledger.head_blessing("l1a").bundle_bid == r1.bid
     with pytest.raises(LedgerError, match="already blessed"):
         bless(ledger, config, r1.bid)
+    # the next blessing supersedes the head by default; a named supersedes resolves a fork
+    r1b = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    b2 = bless(ledger, config, r1b.bid)
+    assert b2.supersedes == [r1.bid] and ledger.head_blessing("l1a").bundle_bid == r1b.bid
+    assert show(ledger, r1.bid)["superseded_by"] == r1b.bid and show(ledger, r1b.bid)["superseded_by"] is None
+    r1c = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    bless(ledger, config, r1c.bid, supersedes=[])  # a fork, deliberately
+    with pytest.raises(LedgerError, match="has forked"):
+        bless(ledger, config, publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config).bid)
+    r1d = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    bless(ledger, config, r1d.bid, supersedes=[r1b.bid, r1c.bid])
+    assert ledger.head_blessing("l1a").bundle_bid == r1d.bid
     unwrapped = publish_measurement(run_measurement(SynthClient(TARGETS, prov=False), proto), ledger, config)
     assert prov_view_of(ledger, unwrapped.bid) is None
     with pytest.raises(LedgerError, match="no provenance"):

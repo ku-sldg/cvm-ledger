@@ -80,7 +80,7 @@ def reference(ledger: Ledger, protocol_id: str, against: Optional[str] = None) -
         else:
             key, bid = f"bundle/{against}", against
     else:
-        b = ledger.latest_blessing(protocol_id)
+        b = ledger.head_blessing(protocol_id)
         if b is None:
             raise LedgerError(f"no blessing of {protocol_id}: bless a measurement or name --against")
         key, bid = f"blessing/{b.bundle_bid}", b.bundle_bid

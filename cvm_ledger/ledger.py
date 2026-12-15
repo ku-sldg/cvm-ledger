@@ -346,12 +346,16 @@ class JudgedByRecord(LedgerRecord):
 
 class BlessingRecord(LedgerRecord):
     """The operator's approval of a measurement bundle as the reference for
-    its protocol. One blessing per bundle; attributable through the envelope."""
+    its protocol. One blessing per bundle. `supersedes` names the blessings
+    (by bundle bid) this one replaces: the protocol's reference is the chain
+    head, the blessing no other supersedes, so order of arrival carries no
+    meaning."""
 
     kind: Literal["blessing"] = "blessing"
     bundle_bid: str
     protocol_id: str
     note: str = ""
+    supersedes: List[str] = []
 
 
 class PackageIdentity(BaseModel):
@@ -826,6 +830,13 @@ class Ledger(ABC):
             raise LedgerError(f"{blessing.bundle_bid} belongs to protocol {rec.protocol_id}, not {blessing.protocol_id}")
         if self.exists(key_for(blessing)):
             raise LedgerError(f"bundle {blessing.bundle_bid} is already blessed")
+        chain = {b.bundle_bid: b for _tx, b in self.blessings(blessing.protocol_id)}
+        taken = {old for b in chain.values() for old in b.supersedes}
+        for old in blessing.supersedes:
+            if old not in chain:
+                raise LedgerError(f"supersedes {old}: no blessing of {blessing.protocol_id} for that bundle is in the ledger")
+            if old in taken:
+                raise LedgerError(f"supersedes {old}: that blessing is already superseded")
         return self._write_batch([blessing])
 
     # -- reads ----------------------------------------------------------------
@@ -847,9 +858,26 @@ class Ledger(ABC):
                and (protocol_id is None or r.protocol_id == protocol_id)]
         return sorted(out, key=lambda p: (p[0], p[1].created_at, p[1].bundle_bid))
 
-    def latest_blessing(self, protocol_id: str) -> Optional[BlessingRecord]:
-        found = self.blessings(protocol_id)
-        return found[-1][1] if found else None
+    def blessing_heads(self, protocol_id: str) -> List[BlessingRecord]:
+        """The blessings of a protocol no other blessing supersedes, in ledger order."""
+        found = [b for _tx, b in self.blessings(protocol_id)]
+        taken = {old for b in found for old in b.supersedes}
+        return [b for b in found if b.bundle_bid not in taken]
+
+    def head_blessing(self, protocol_id: str) -> Optional[BlessingRecord]:
+        """The protocol's reference blessing: its one chain head. None when
+        unblessed; refused when the chain has forked."""
+        heads = self.blessing_heads(protocol_id)
+        if len(heads) > 1:
+            raise LedgerError(f"the blessing chain of {protocol_id} has forked: {', '.join(h.bundle_bid for h in heads)} "
+                              "are all heads; bless a bundle that supersedes them")
+        return heads[0] if heads else None
+
+    def superseded_by(self, bundle_bid: str) -> Optional[BlessingRecord]:
+        b = self.blessing_of(bundle_bid)
+        if b is None:
+            return None
+        return next((n for _tx, n in self.blessings(b.protocol_id) if bundle_bid in n.supersedes), None)
 
     def incidents_of(self, bid: str) -> List[NonceReuseRecord]:
         """Every nonce-reuse incident recorded against bundle `bid`."""

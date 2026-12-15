@@ -67,7 +67,7 @@ def test_measure_publish_bless_show_provision(env, capsys):
     bid2 = capsys.readouterr().out.strip()
     assert bid2 != bid
     led = FileLedger(env["ledger"])
-    assert led.latest_blessing("l1a").bundle_bid == bid2 and len(led.blessings("l1a")) == 2
+    assert led.head_blessing("l1a").bundle_bid == bid2 and led.blessing_of(bid2).supersedes == [bid] and len(led.blessings("l1a")) == 2
     assert main(["provision", env["proto"], "--no-publish"]) == 2
     assert "refused" in capsys.readouterr().err
 

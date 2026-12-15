@@ -344,21 +344,33 @@ def test_many_appraisals_over_one_measurement(tmp_path):
     assert len(led.bundles(role="appraisal")) == 3 and len(led.bundles(protocol_id="proto", role="measurement")) == 1
 
 
-def test_blessings_are_per_measurement_bundle_and_the_latest_wins(tmp_path):
+def test_blessings_form_a_chain_whose_head_is_the_reference(tmp_path):
     led = FileLedger(tmp_path / "l")
     r1 = _measurement_bundle(secrets.token_bytes(32))
     r2 = _measurement_bundle(secrets.token_bytes(32))
+    r3 = _measurement_bundle(secrets.token_bytes(32))
     other = _measurement_bundle(secrets.token_bytes(32), protocol="other")
     led.commit_bundles([r1])
     led.commit_bundles([r2, _appraisal_bundle(r2)])
+    led.commit_bundles([r3])
     led.commit_bundles([other])
-    assert led.latest_blessing("proto") is None
+    assert led.head_blessing("proto") is None
     led.commit_blessing(BlessingRecord(bundle_bid=r1.bid, protocol_id="proto", note="first"))
-    assert led.latest_blessing("proto").bundle_bid == r1.bid and led.blessing_of(r1.bid).note == "first"
-    led.commit_blessing(BlessingRecord(bundle_bid=r2.bid, protocol_id="proto"))
-    assert led.latest_blessing("proto").bundle_bid == r2.bid
+    assert led.head_blessing("proto").bundle_bid == r1.bid and led.blessing_of(r1.bid).note == "first"
+    # a blessing that supersedes the head moves the head; arrival order is not what decides
+    led.commit_blessing(BlessingRecord(bundle_bid=r2.bid, protocol_id="proto", supersedes=[r1.bid]))
+    assert led.head_blessing("proto").bundle_bid == r2.bid and led.superseded_by(r1.bid).bundle_bid == r2.bid
     assert [b.bundle_bid for _tx, b in led.blessings("proto")] == [r1.bid, r2.bid]
-    assert led.latest_blessing("other") is None
+    # a blessing that supersedes nothing beside an existing head is a fork: no reference until resolved
+    led.commit_blessing(BlessingRecord(bundle_bid=r3.bid, protocol_id="proto"))
+    assert [h.bundle_bid for h in led.blessing_heads("proto")] == [r2.bid, r3.bid]
+    with pytest.raises(LedgerError, match="has forked"):
+        led.head_blessing("proto")
+    led.commit_bundles([r4 := _measurement_bundle(secrets.token_bytes(32))])
+    led.commit_blessing(BlessingRecord(bundle_bid=r4.bid, protocol_id="proto", supersedes=[r2.bid, r3.bid]))
+    assert led.head_blessing("proto").bundle_bid == r4.bid and led.superseded_by(r4.bid) is None
+    assert led.head_blessing("other") is None
+    # refusals
     with pytest.raises(LedgerError, match="already blessed"):
         led.commit_blessing(BlessingRecord(bundle_bid=r1.bid, protocol_id="proto"))
     with pytest.raises(LedgerError, match="not a measurement bundle"):
@@ -367,6 +379,13 @@ def test_blessings_are_per_measurement_bundle_and_the_latest_wins(tmp_path):
         led.commit_blessing(BlessingRecord(bundle_bid=other.bid, protocol_id="proto"))
     with pytest.raises(LedgerError, match="not a measurement bundle"):
         led.commit_blessing(BlessingRecord(bundle_bid="f" * 64, protocol_id="proto"))
+    r5 = _measurement_bundle(secrets.token_bytes(32))
+    led.commit_bundles([r5])
+    with pytest.raises(LedgerError, match="already superseded"):
+        led.commit_blessing(BlessingRecord(bundle_bid=r5.bid, protocol_id="proto", supersedes=[r1.bid]))
+    with pytest.raises(LedgerError, match="no blessing of proto for that bundle"):
+        led.commit_blessing(BlessingRecord(bundle_bid=r5.bid, protocol_id="proto", supersedes=[other.bid]))
+    assert led.head_blessing("proto").bundle_bid == r4.bid
 
 
 def test_chain_persists_reloads_and_detects_tampering(tmp_path):
@@ -379,7 +398,7 @@ def test_chain_persists_reloads_and_detects_tampering(tmp_path):
     assert led.verify_chain() == 2
 
     reloaded = FileLedger(tmp_path / "l")
-    assert len(reloaded) == 2 and reloaded.latest_blessing("proto").bundle_bid == m.bid
+    assert len(reloaded) == 2 and reloaded.head_blessing("proto").bundle_bid == m.bid
     assert reloaded.tx_of(f"bundle/{m.bid}") == 1 and reloaded.tx_of(f"blessing/{m.bid}") == 2
 
     lines = path.read_text().splitlines()

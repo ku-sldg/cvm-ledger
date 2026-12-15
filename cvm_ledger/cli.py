@@ -66,7 +66,7 @@ def cmd_publish(args) -> int:
 
 def cmd_bless(args) -> int:
     config = LedgerConfig()
-    b = bless(open_ledger(config), config, args.bid, note=args.note or "")
+    b = bless(open_ledger(config), config, args.bid, note=args.note or "", supersedes=args.supersedes)
     print(f"blessing/{b.bundle_bid}")
     return EXIT_OK
 
@@ -129,6 +129,8 @@ def build_parser() -> argparse.ArgumentParser:
     b = sub.add_parser("bless", help="mark a measurement bundle as the reference for its protocol")
     b.add_argument("bid")
     b.add_argument("--note")
+    b.add_argument("--supersedes", nargs="*", metavar="BID",
+                   help="the blessings this one replaces (default: the chain head; required on a fork)")
     b.set_defaults(fn=cmd_bless)
 
     pv = sub.add_parser("provision", help="measure then bless")
