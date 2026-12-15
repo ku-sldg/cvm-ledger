@@ -44,11 +44,10 @@ def bless(ledger: Ledger, config: LedgerConfig, bid: str, note: str = "",
 
 
 def show(ledger: Ledger, bid: str) -> Dict[str, Any]:
-    """The record with what is derived from it: assurance, freshness, whether
-    it is blessed, its judgments, and its provenance view."""
+    """The record with what is derived from it: whether it is blessed, its
+    judgments, and its provenance view."""
     rec = ledger.get(bid)
-    out: Dict[str, Any] = {"key": f"bundle/{bid}", "record": rec.to_dict(),
-                           "assurance": rec.assurance, "freshness": rec.freshness}
+    out: Dict[str, Any] = {"key": f"bundle/{bid}", "record": rec.to_dict()}
     blessing = ledger.blessing_of(bid)
     out["blessed"] = blessing.to_dict() if blessing is not None else None
     later = ledger.superseded_by(bid)

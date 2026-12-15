@@ -38,8 +38,7 @@ MIRROR_TABLE = "attestation_records"
 # immudb caps indexed key sizes: the longest key is ~140 bytes (`judged_by/<64 hex>/<64 hex>`)
 MIRROR_DDL = f"""CREATE TABLE IF NOT EXISTS {MIRROR_TABLE} (
   key VARCHAR[160], kind VARCHAR[16], role VARCHAR[16], protocol_id VARCHAR[96],
-  input_bid VARCHAR[64], passed BOOLEAN,
-  assurance VARCHAR[16], blob_sha256 VARCHAR[64],
+  input_bid VARCHAR[64], passed BOOLEAN, blob_sha256 VARCHAR[64],
   prov VARCHAR[8], cvm_version VARCHAR[32],
   created_at VARCHAR[32], content_sha256 VARCHAR[64], PRIMARY KEY key)"""
 MIRROR_INDEXES = (
@@ -47,7 +46,7 @@ MIRROR_INDEXES = (
     f"CREATE INDEX IF NOT EXISTS ON {MIRROR_TABLE}(protocol_id, created_at)",
 )
 _COLS = ("key", "kind", "role", "protocol_id", "input_bid", "passed",
-         "assurance", "blob_sha256", "prov", "cvm_version", "created_at", "content_sha256")
+         "blob_sha256", "prov", "cvm_version", "created_at", "content_sha256")
 # immudb-py cannot bind a NULL parameter: records without a verdict omit `passed`
 MIRROR_UPSERT = (f"UPSERT INTO {MIRROR_TABLE}({', '.join(_COLS)}) VALUES "
                  f"({', '.join('@' + c for c in _COLS)})")
@@ -89,7 +88,6 @@ def mirror_row(key: str, rec: Any, blobs: BlobStore) -> Dict[str, Any]:
     return {
         "key": key, "kind": rec.kind, "role": d.get("role") or "",
         "protocol_id": d.get("protocol_id") or "", "input_bid": input_bid, "passed": passed,
-        "assurance": rec.assurance if rec.kind == "bundle" else "",
         "blob_sha256": (d.get("blob") or {}).get("blob_sha256") or "", "prov": prov, "cvm_version": cvm_version,
         "created_at": d.get("created_at") or "", "content_sha256": rec.content_sha256(),
     }

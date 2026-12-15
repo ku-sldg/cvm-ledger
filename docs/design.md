@@ -61,16 +61,18 @@ chain (section 12), else refuse. A forked chain or a reference with a
 `nonce_reuse` incident against it is refused. There is no auto-reference
 fallback.
 
-Signing: decided by which `sig` ASP is installed in the ASP directory, and
-recorded as the verifying key's fingerprint (`committer_fp`). A laptop with
-no `sig` produces unsigned bundles; the minimum-assurance setting decides
-whether those may be published or used as a reference.
+Signing: every bundle is signed and carries a nonce, by convention (decided
+2026-12-15; the earlier assurance levels, minimum and per-protocol
+exceptions are gone). The layout refuses a package without either, so no
+unsigned or un-nonced bundle reaches any ledger by publish or by merge. Which
+`sig` ASP signs is recorded as the verifying key's fingerprint
+(`committer_fp`).
 
 Configuration (environment `CVM_LEDGER_*` or a config file, never flags):
 CVM binary, ASP directory, PATH prepend; ledger host, port, db, user,
 password file, or a file-ledger directory (`CVM_LEDGER_DIR`); verifying key
-path; minimum assurance and per-protocol exceptions; state dir (appraiser
-id, immudb root state, the immudb backend's blob store).
+path; backup locator; state dir (appraiser id, immudb root state, the immudb
+backend's blob store).
 
 ## 3. Directories
 
@@ -129,8 +131,7 @@ transactions in order through the same write path and copying `blobs/`.
   `inject_prov_goldens` generalised to all slots. Protocol directories
   therefore carry no goldens and need no provisioning step.
 - **No `provision` role.** A reference is a measurement bundle with a
-  `blessing` record. `appraise` refuses a reference below the minimum
-  assurance.
+  `blessing` record.
 - **Split shape only; `prov` always.** pybb's `combined` shape and the
   `episode`/`manual`/`interval` prov policies are dropped.
 - **Judged bundles are measurements.** Appraisal of an appraisal bundle, and
@@ -146,8 +147,11 @@ and bundle fields are pybb-ledger v4's with these changes: `pybb_version`
 becomes `tool_version`; role is `measurement | appraisal`; `shape` and
 `provision` are removed; `mirror` and `restore` records are not written.
 Added 2026-12-15 (section 12): `blessing.supersedes`, a list of the bundle
-bids whose blessings this one replaces; and the `nonce_reuse` record. Fresh
-database; existing fixtures and recordings are re-recorded, not migrated.
+bids whose blessings this one replaces; and the `nonce_reuse` record.
+Removed 2026-12-15: the assurance levels, `exception_reason`, `freshness`
+and the mirror's `assurance` column; `signature` is required on every
+bundle. Fresh database; existing fixtures and recordings are re-recorded,
+not migrated.
 
 ## 6. Carve-out: module map
 
@@ -433,8 +437,8 @@ fingerprint of whatever public key path the writer configured.
    `common_files/unsecure_*_dont_use.pem`. Anyone who can build asp-libs can
    sign. With that key, a packaged copy of the reference's slots under a fresh
    nonce passes appraisal. Nothing in the ledger can detect this, because the
-   nonce is drawn by the attested system itself (`freshness` is `post-hoc`
-   on every record) and the provenance slots are bytes like any other.
+   nonce is drawn by the attested system itself, so every record is post-hoc
+   evidence, and the provenance slots are bytes like any other.
 3. **Writer identity is a label.** `appraiser_id` is generated locally and
    `committer_fp` is self-reported. Records say who wrote them; nothing
    proves it. After a merge, the central ledger holds records from many
@@ -459,8 +463,8 @@ fingerprint of whatever public key path the writer configured.
   that one bundle, but `show`, the chain head, and `pull` trust the record.
   *Mitigation, cheap and decided:* sync re-describes every bundle's package
   on arrival and refuses a record whose derived bid, RawEv hash, response
-  hash, signature presence or role disagree; applies the target's own
-  minimum assurance; and for an appraisal checks that every golden in the
+  hash, signature presence or role disagree, and for an appraisal checks
+  that every golden in the
   archived request equals the stated reference's slot for that target (the
   golden audit pybb had, not yet ported). Then a pushed record is a claim
   the target has checked, not one it repeats.
@@ -485,7 +489,7 @@ fingerprint of whatever public key path the writer configured.
 - **No verifier-chosen nonce.** A relying party who wants freshness rather
   than post-hoc evidence must supply the nonce: `attest --nonce <hex>` from
   the verifier, with the nonce ASP reporting the supplied value and the
-  record marking `freshness: verifier`. Deferred: HAMR lifecycle attestation
+  record carrying the verifier's nonce. Deferred: HAMR lifecycle attestation
   is post-hoc by nature.
 - **No anchor for a first-time reader of the git ledger.** *Mitigation:*
   publish the head hash out of band (a signed tag, a line in the project's

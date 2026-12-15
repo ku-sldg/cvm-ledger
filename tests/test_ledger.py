@@ -32,7 +32,6 @@ from cvm_ledger.ledger import (
     SignatureInfo,
     SlotRef,
     Verdict,
-    assurance_at_least,
     canonical_json,
     derive_bid,
     describe_package,
@@ -192,12 +191,11 @@ def test_role_invariants():
         _measurement_bundle(role="provision")
 
 
-def test_assurance_and_freshness_are_read_off_the_record():
+def test_a_record_requires_its_signature():
     m = _measurement_bundle()
-    assert m.assurance == "signed+nonce" and m.freshness == "post-hoc"
-    assert m.model_copy(update={"signature": None}).assurance == "nonce"
-    assert "assurance" not in m.to_dict() and "freshness" not in m.to_dict()
-    assert "signature" not in m.model_copy(update={"signature": None}).to_dict()
+    assert m.signature == SignatureInfo(asp="sig")
+    with pytest.raises(ValueError):
+        parse_record({k: v for k, v in m.to_dict().items() if k != "signature"})
 
 
 def test_keys_follow_the_plan():
@@ -218,7 +216,7 @@ def test_slot_layout_follows_extend_prepend_and_split_order():
     assert [(s.asp, s.start, s.count) for s in spans] == [("sig", 0, 1), ("hashfile", 1, 1), ("generate_nonce", 2, 1)]
 
 
-def test_describe_package_derives_bid_from_the_nonce_slot_and_labels_assurance():
+def test_describe_package_derives_bid_from_the_nonce_slot_and_finds_the_signature():
     pkg = linear_package()
     desc = describe_package(pkg, SESSION)
     assert desc.rawev_count == 3
@@ -228,7 +226,6 @@ def test_describe_package_derives_bid_from_the_nonce_slot_and_labels_assurance()
     assert desc.signature_ref == SlotRef(slot=0, asp="sig") and desc.signature == SignatureInfo(asp="sig")
     for model in (NonceInfo, SignatureInfo, InputRef):  # positions are reading tools only
         assert not {f for f in model.model_fields if "slot" in f or f == "asp_targid"}, model
-    assert desc.assurance == "signed+nonce"
     assert desc.rawev_sha256 == sha256_hex(SIG + HASH_A + NONCE)  # == hashevidence
     assert desc.response_sha256 == sha256_hex(canonical_json(pkg))
 
@@ -248,18 +245,15 @@ def test_slots_by_target_gives_the_goldens_a_reference_supplies():
     assert desc.slots_by_target([_b64(b"")]) == {}
 
 
-def test_assurance_levels_from_what_is_present():
+def test_describe_reports_what_is_present_and_derive_bid_needs_the_nonce():
     et = _asp_evt("sig", {}, _asp_evt("hashfile", {"asp_targid": "a"}))
     d = describe_package([{"RawEv": [_b64(SIG), _b64(HASH_A)]}, et], SESSION)
-    assert d.assurance == "signed" and d.bid is None and d.nonce is None
+    assert d.signature == SignatureInfo(asp="sig") and d.bid is None and d.nonce is None
     et = _asp_evt("hashfile", {"asp_targid": "a"}, _asp_evt("generate_nonce", {"asp_targid": "nonce_targ"}))
     d = describe_package([{"RawEv": [_b64(HASH_A), _b64(NONCE)]}, et], SESSION)
-    assert d.assurance == "nonce" and d.bid == sha256_hex(NONCE)
-    d = describe_package([{"RawEv": [_b64(HASH_A)]}, _asp_evt("hashfile", {"asp_targid": "a"})], SESSION)
-    assert d.assurance == "none"
+    assert d.signature is None and d.bid == sha256_hex(NONCE)
     with pytest.raises(EvidenceLayoutError, match="no generate_nonce"):
         derive_bid([{"RawEv": [_b64(HASH_A)]}, _asp_evt("hashfile", {})], SESSION)
-    assert assurance_at_least("signed+nonce", "signed") and not assurance_at_least("nonce", "signed")
 
 
 def test_split_duplicates_nonce_under_both_branches_is_flagged():
@@ -282,7 +276,7 @@ def test_replace_events_consume_their_subtree():
         _asp_evt("goldenbytes_appr", {"asp_targid": "a_targ"}, _asp_evt("hashfile", {})))
     d = describe_package([{"RawEv": [_b64(b""), _b64(b"")]}, appraised], SESSION)
     assert [s.asp for s in d.spans] == ["sig_appr", "goldenbytes_appr"]
-    assert d.assurance == "none" and d.bid is None
+    assert d.signature is None and d.bid is None
 
 
 def test_unknown_asp_type_is_a_layout_error():

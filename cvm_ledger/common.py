@@ -9,10 +9,6 @@ from typing import Any, Dict, Literal
 
 GENESIS = "0" * 64
 
-AssuranceLevel = Literal["signed+nonce", "signed", "nonce", "none"]
-ASSURANCE_RANK: Dict[str, int] = {"none": 0, "nonce": 1, "signed": 2, "signed+nonce": 3}
-Freshness = Literal["post-hoc", "pre-registered", "none"]
-
 NONCE_ASP = "generate_nonce"
 NONCE_TARGID = "nonce_targ"
 APPRAISER_NONCE_TARGID = "appraiser_nonce_targ"
@@ -60,7 +56,3 @@ class LedgerIntegrityError(LedgerError):
 
 class EvidenceLayoutError(LedgerError):
     """A package's evidence type cannot be laid out against its session."""
-
-
-def assurance_at_least(level: str, minimum: str) -> bool:
-    return ASSURANCE_RANK.get(level, -1) >= ASSURANCE_RANK.get(minimum, 99)

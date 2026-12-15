@@ -50,7 +50,7 @@ def test_measure_publish_bless_show_provision(env, capsys):
     assert len(bid) == 64
     led = FileLedger(env["ledger"])
     rec = led.get(bid)
-    assert rec.assurance == "signed+nonce" and rec.protocol_id == "l1a" and rec.rawev_count == len(resp["PAYLOAD"][0]["RawEv"])
+    assert rec.signature.asp == "sig" and rec.protocol_id == "l1a" and rec.rawev_count == len(resp["PAYLOAD"][0]["RawEv"])
 
     assert main(["publish", str(out)]) == 2  # the same package again
     assert "already published" in capsys.readouterr().err
@@ -88,7 +88,7 @@ def test_attest_and_appraise_against_the_blessing(env, capsys):
     arec = led.get(abid)
     assert arec.role == "appraisal" and arec.inputs[0].bid == mbid and arec.inputs[0].binding_hash == led.get(mbid).rawev_sha256
     assert arec.golden_provenance[0].ref == f"blessing/{ref}" and env["edited_targ"] in arec.golden_provenance[0].targets
-    assert arec.verdict.interpreter == "verified-summary" and arec.assurance == "signed+nonce"
+    assert arec.verdict.interpreter == "verified-summary" and arec.signature.asp == "sig"
 
     with open(env["editable"], "a") as f:
         f.write("\n-- edited after the blessing\n")

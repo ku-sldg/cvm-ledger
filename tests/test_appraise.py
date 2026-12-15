@@ -138,7 +138,7 @@ def test_appraise_passes_an_unchanged_measurement(proto, config, ledger, summ):
     assert rec.inputs == [rec.inputs[0]] and rec.inputs[0].bid == r2.bid and rec.inputs[0].binding_hash == r2.rawev_sha256
     assert rec.golden_provenance[0].source == "blessing" and rec.golden_provenance[0].ref == f"blessing/{r1.bid}"
     assert rec.golden_provenance[0].targets == sorted(ALL_KEYS)
-    assert rec.verdict.components_blob is not None and rec.assurance == "signed+nonce"
+    assert rec.verdict.components_blob is not None and rec.signature.asp == "sig"
     # the request as sent: the appraisal term over the judged package with goldens, under the judged session
     manifest, request = client.requests[-1]
     assert request["TERM"] == appraisal_term() and "generate_nonce" in manifest["ASPS"]

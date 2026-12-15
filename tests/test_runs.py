@@ -144,7 +144,7 @@ def test_publish_measurement_archives_and_commits(proto, config, ledger):
     bundle = run_measurement(client, proto)
     rec = publish_measurement(bundle, ledger, config)
     assert rec.bid == sha256_hex(client.nonces[0]) and rec.role == "measurement" and rec.protocol_id == "l1a"
-    assert rec.assurance == "signed+nonce" and rec.signature.asp == "sig" and rec.exception_reason is None
+    assert rec.signature.asp == "sig"
     assert rec.appraiser_id == "ap-test" and rec.committer_fp == "" and rec.tool_version
     assert ledger.get(rec.bid) == rec and ledger.tx_of(f"bundle/{rec.bid}") == 1
     # the package and the four inputs are archived content-addressed and resolve back
@@ -187,14 +187,11 @@ def test_publish_round_trips_through_a_bundle_dir(proto, config, ledger, tmp_pat
         publish_measurement(Bundle.of_run("p", {}, {}, {}, role="appraisal", judged="a" * 64, against="b" * 64), ledger, config)
 
 
-def test_minimum_assurance_refuses_unsigned_unless_excepted(proto, config, ledger):
-    bundle = run_measurement(SynthClient(TARGETS, signed=False), proto)
-    with pytest.raises(LedgerError, match="assurance nonce below minimum signed\\+nonce"):
-        publish_measurement(bundle, ledger, config)
+def test_an_unsigned_package_never_publishes(proto, config, ledger):
+    """The convention: every bundle is signed and nonced; there is no exception setting."""
+    with pytest.raises(LedgerError, match="no signature event: every bundle is signed"):
+        run_measurement(SynthClient(TARGETS, signed=False), proto)  # refused as it comes off the CVM
     assert len(ledger) == 0
-    excepted = config.model_copy(update={"assurance_exceptions": {"l1a": "laptop run"}})
-    rec = publish_measurement(bundle, ledger, excepted)
-    assert rec.exception_reason == "laptop run" and rec.assurance == "nonce" and rec.signature is None
 
 
 def test_a_package_without_a_nonce_never_publishes(proto, config, ledger):
@@ -252,7 +249,7 @@ def test_show_reads_the_record_and_what_is_derived(proto, config, ledger):
     r1 = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
     out = show(ledger, r1.bid)
     assert out["key"] == f"bundle/{r1.bid}" and out["record"]["schema"] == "cvm-ledger/v1"
-    assert out["assurance"] == "signed+nonce" and out["freshness"] == "post-hoc"
+    assert "assurance" not in out and "freshness" not in out
     assert out["blessed"] is None and out["judged_by"] == []
     assert out["prov"]["cvm_version"] == "0.6.0-test" and set(out["prov"]["values"]) >= {"self", "version", "input:term", "asp:hashfile"}
     bless(ledger, config, r1.bid, note="ref")

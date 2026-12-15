@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from .bundle_dir import Bundle
-from .common import EvidenceLayoutError, LedgerError, assurance_at_least, canonical_json
+from .common import EvidenceLayoutError, LedgerError, canonical_json
 from .config import LedgerConfig, load_appraiser_id, tool_version
 from .copland import empty_evidence
 from .cvm import CvmClient, ProtocolDir
@@ -190,25 +190,17 @@ def record_env(config: LedgerConfig) -> Dict[str, str]:
 
 
 def describe(bundle: Bundle) -> PackageDescription:
-    """The package laid out under the session it was sent; refuses one with no nonce."""
+    """The package laid out under the session it was sent. The convention:
+    every bundle carries a nonce and a signature; one without is refused."""
     try:
         desc = describe_package(bundle.payload, bundle.session)
     except EvidenceLayoutError as e:
         raise LedgerError(f"package not describable: {e}") from e
     if desc.bid is None or desc.nonce_b64 is None:
         raise LedgerError("package carries no generate_nonce event")
+    if desc.signature is None:
+        raise LedgerError("package carries no signature event: every bundle is signed")
     return desc
-
-
-def assurance_exception(desc: PackageDescription, config: LedgerConfig, protocol_id: str) -> Optional[str]:
-    """None when the package meets the minimum, the configured reason when
-    an exception covers the protocol; refuses otherwise."""
-    if assurance_at_least(desc.assurance, config.min_assurance):
-        return None
-    reason = config.assurance_exceptions.get(protocol_id)
-    if reason is None:
-        raise LedgerError(f"assurance {desc.assurance} below minimum {config.min_assurance} (no exception for {protocol_id})")
-    return reason
 
 
 def measurement_record(bundle: Bundle, desc: PackageDescription, ledger: Ledger, config: LedgerConfig) -> BundleRecord:
@@ -219,7 +211,6 @@ def measurement_record(bundle: Bundle, desc: PackageDescription, ledger: Ledger,
         response_sha256=desc.response_sha256, blob=archive_response(bundle.response, ledger.blobs),
         rawev_count=desc.rawev_count, rawev_sha256=desc.rawev_sha256,
         nonce=NonceInfo(asp=desc.nonce.asp, b64=desc.nonce_b64), signature=desc.signature,
-        exception_reason=assurance_exception(desc, config, bundle.meta.protocol_id),
         request=request_files(bundle.request, bundle.manifest, ledger.blobs), **record_env(config))
 
 

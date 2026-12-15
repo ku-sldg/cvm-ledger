@@ -36,18 +36,14 @@ from .common import (  # noqa: F401  (re-exported)
     AlreadyPublishedError,
     NonceReuseError,
     APPRAISER_NONCE_TARGID,
-    ASSURANCE_RANK,
     GENESIS,
     NONCE_ASP,
     NONCE_TARGID,
     SIG_ASPS,
-    AssuranceLevel,
     DuplicateNonceError,
     EvidenceLayoutError,
-    Freshness,
     LedgerError,
     LedgerIntegrityError,
-    assurance_at_least,
     canonical_json,
     sha256_hex,
     utc_now,
@@ -86,16 +82,6 @@ def prov_slot_name(asp_id: str, args: Optional[dict]) -> str:
 
 def is_prov_asp(asp_id: str) -> bool:
     return asp_id.startswith(PROV_PREFIX)
-
-
-def assurance_of(signed: bool, nonced: bool) -> AssuranceLevel:
-    if signed and nonced:
-        return "signed+nonce"
-    if signed:
-        return "signed"
-    if nonced:
-        return "nonce"
-    return "none"
 
 
 # ── records ──────────────────────────────────────────────────────────────────
@@ -303,8 +289,7 @@ class BundleRecord(LedgerRecord):
     rawev_count: int
     rawev_sha256: str
     nonce: NonceInfo
-    signature: Optional[SignatureInfo] = None  # None when the package is unsigned
-    exception_reason: Optional[str] = None  # the run committed below `min_assurance` by exception
+    signature: SignatureInfo  # every bundle is signed and nonced: the layout refuses one that is not
     error: str = ""  # a measurement whose live appraisal run failed, recorded alone: why
     inputs: Optional[List[InputRef]] = None  # appraisal only
     verdict: Optional[Verdict] = None  # appraisal only
@@ -326,14 +311,6 @@ class BundleRecord(LedgerRecord):
             if self.verdict is not None or self.golden_provenance:
                 raise ValueError(f"a {self.role} bundle carries no verdict")
         return self
-
-    @property
-    def assurance(self) -> AssuranceLevel:
-        return assurance_of(self.signature is not None, True)
-
-    @property
-    def freshness(self) -> Freshness:
-        return "post-hoc"
 
 
 class JudgedByRecord(LedgerRecord):
@@ -567,10 +544,6 @@ class PackageDescription(BaseModel):
     signature_ref: Optional[SlotRef] = None
     signature: Optional[SignatureInfo] = None
 
-    @property
-    def assurance(self) -> AssuranceLevel:
-        return assurance_of(self.signature is not None, self.nonce is not None)
-
     def span_for(self, asp: str, asp_targid: Optional[str] = None) -> Optional[SlotSpan]:
         for sp in self.spans:
             if sp.asp == asp and (asp_targid is None or sp.asp_targid == asp_targid):
@@ -594,9 +567,9 @@ class PackageDescription(BaseModel):
 def describe_package(payload: list, session: dict,
                      nonce_targid: Optional[str] = NONCE_TARGID) -> PackageDescription:
     """Describe a raw package `[RawEv-dict, EvidenceT]` against its session:
-    find the nonce (bid = sha256 of its bytes) and the signature, label the
-    assurance. Raises EvidenceLayoutError when the layout does not account
-    for every slot or there is more than one nonce event."""
+    find the nonce (bid = sha256 of its bytes) and the signature. Raises
+    EvidenceLayoutError when the layout does not account for every slot or
+    there is more than one nonce event."""
     if not isinstance(payload, list) or len(payload) < 2:
         raise EvidenceLayoutError("payload is not [RawEv, EvidenceT]")
     raw = rawev_bytes(payload)

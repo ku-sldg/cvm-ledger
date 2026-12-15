@@ -9,7 +9,6 @@ from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from .common import AssuranceLevel
 
 ENV = "CVM_LEDGER_"
 
@@ -64,8 +63,6 @@ class LedgerConfig(BaseModel):
     # the verifying public key (the copy baked into sig_appr); its fingerprint is every record's committer_fp
     verify_key_path: str = Field(default_factory=lambda: _env(
         "VERIFY_KEY", os.path.expanduser("~/Claude_workspace/asp-libs/common_files/unsecure_pub_key_dont_use.pem")))
-    min_assurance: AssuranceLevel = "signed+nonce"
-    assurance_exceptions: Dict[str, str] = {}  # protocol_id -> reason
     blob_dir: str = "blobs"  # immudb backend: the blob store under state_dir
     # where this ledger is replayed before any merge writes: a locator, normally git:<clone> with a GitHub origin
     backup: Optional[str] = Field(default_factory=lambda: _env("BACKUP") or None)
