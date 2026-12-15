@@ -35,13 +35,13 @@ def proto(tmp_path) -> ProtocolDir:
 
 @pytest.fixture
 def config(tmp_path) -> LedgerConfig:
-    return LedgerConfig(file_ledger=str(tmp_path / "ledger.jsonl"), state_dir=str(tmp_path / "state"),
+    return LedgerConfig(ledger_dir=str(tmp_path / "ledger"), state_dir=str(tmp_path / "state"),
                         password="unused", appraiser_id="ap-test", verify_key_path="/nonexistent.pem")
 
 
 @pytest.fixture
 def ledger(config) -> FileLedger:
-    return FileLedger(config.file_ledger)
+    return FileLedger(config.ledger_dir)
 
 
 # ── terms ────────────────────────────────────────────────────────────────────
@@ -161,6 +161,21 @@ def test_publish_measurement_archives_and_commits(proto, config, ledger):
     # a fresh run is a new bid
     rec2 = publish_measurement(run_measurement(client, proto), ledger, config)
     assert rec2.bid != rec.bid and len(ledger) == 2
+
+
+def test_a_moved_ledger_tree_still_resolves_its_blobs(proto, config, ledger, tmp_path):
+    import shutil
+    from cvm_ledger.prov import prov_view_of
+    rec = publish_measurement(run_measurement(SynthClient(TARGETS), proto), ledger, config)
+    assert rec.blob.locations[0].path == f"{rec.blob.blob_sha256}.json.gz"  # a filename, not a path
+    assert "/" not in rec.request.session.locations[0].path
+    shutil.copytree(ledger.dir, tmp_path / "moved")
+    moved = FileLedger(tmp_path / "moved")
+    _r, payload, session = fetch_package(moved, rec.bid)
+    assert payload[0]["RawEv"] and prov_view_of(moved, rec.bid).cvm_version == "0.6.0-test"
+    shutil.rmtree(tmp_path / "moved" / "blobs")
+    with pytest.raises(LedgerError, match="not in this ledger's blob store"):
+        fetch_package(FileLedger(tmp_path / "moved"), rec.bid)
 
 
 def test_publish_round_trips_through_a_bundle_dir(proto, config, ledger, tmp_path):

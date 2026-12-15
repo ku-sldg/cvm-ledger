@@ -48,10 +48,7 @@ from .runs import (
     publish_measurement,
     record_env,
     request_files,
-    resolve_local,
     run_measurement,
-    _store,
-    blob_root,
 )
 from .summarizer import Component, Summarizer, component_id, overall
 
@@ -235,10 +232,9 @@ def run_appraisal(client: CvmClient, ledger: Ledger, bid: str, against: Optional
         raise LedgerError(f"{bid} is its own reference: a package's values are never its expectation")
     goldens = goldens_of(ledger, ref)
     _rec, payload, session = fetch_package(ledger, bid)
-    manifest_blob = resolve_local(rec.request.manifest) if rec.request else None
-    if manifest_blob is None:
-        raise LedgerError(f"the manifest blob of bundle {bid} does not resolve on this host")
-    manifest = json.loads(manifest_blob)
+    manifest = ledger.blobs.request_input(rec, "manifest")
+    if not isinstance(manifest, dict):
+        raise LedgerError(f"the manifest of bundle {bid} is not in this ledger's blob store")
     plc = session.get("Session_Plc", "P0")
     request = {"TYPE": "REQUEST", "ACTION": "RUN", "REQ_PLC": plc, "TO_PLC": plc, "TERM": appraisal_term(),
                "EVIDENCE": [payload[0], inject_goldens(payload[1], goldens)], "ATTESTATION_SESSION": session}
@@ -278,17 +274,17 @@ def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger
     verdict = Verdict(passed=overall(components), components_total=len(components),
                       failing=[FailingComponent(targ_id=c.targ_id, appr_asp=c.appr_asp, reason=c.reason)
                                for c in components if not c.passed],
-                      components_blob=_store(blob_root(config), comp_json, ".json", "json"))
+                      components_blob=ledger.blobs.put(comp_json, "json"))
     return BundleRecord(
         bid=desc.bid, role="appraisal", protocol_id=meta.protocol_id,
-        response_sha256=desc.response_sha256, blob=archive_response(bundle.response, config),
+        response_sha256=desc.response_sha256, blob=archive_response(bundle.response, ledger.blobs),
         rawev_count=desc.rawev_count, rawev_sha256=desc.rawev_sha256,
         nonce=NonceInfo(asp=desc.nonce.asp, b64=desc.nonce_b64), signature=desc.signature,
         exception_reason=assurance_exception(desc, config, meta.protocol_id),
         inputs=[InputRef(bid=meta.judged, binding_hash=binding)], verdict=verdict,
         golden_provenance=[GoldenProvenance(source="blessing" if meta.against.startswith("blessing/") else "bundle",
                                             ref=meta.against, targets=goldens_used(evidence[1]))],
-        request=request_files(bundle.request, bundle.manifest, config), **record_env(config))
+        request=request_files(bundle.request, bundle.manifest, ledger.blobs), **record_env(config))
 
 
 def publish_appraisal(bundle: Bundle, ledger: Ledger, config: LedgerConfig, summarizer: Summarizer

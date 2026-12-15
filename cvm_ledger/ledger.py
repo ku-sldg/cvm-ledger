@@ -22,8 +22,10 @@ fallback). immudb lives in `ledger_immudb.py`.
 from __future__ import annotations
 
 import base64
+import fcntl
 import gzip
 import json
+import os
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple
@@ -147,7 +149,8 @@ class SignatureInfo(BaseModel):
 
 
 class Location(BaseModel):
-    """One place a blob is: `store` is `local` or a configured store id."""
+    """One place a blob is: `store` is `local` or a configured store id;
+    `path` is the blob's filename, relative to whichever store holds it."""
 
     store: str
     path: str
@@ -158,6 +161,75 @@ class BlobRef(BaseModel):
     blob_bytes: int
     encoding: str = "gzip+json"
     locations: List[Location] = []
+
+
+BLOB_EXT = {"gzip+json": ".json.gz", "json": ".json"}
+
+
+class BlobStore:
+    """Content-addressed files under one root, `<sha256><ext>`. A record's
+    locations are filenames, so a ledger tree moves as a unit and a receiving
+    store resolves by hash."""
+
+    def __init__(self, root: str | Path):
+        self.root = Path(root)
+
+    def put(self, data: bytes, encoding: str = "gzip+json") -> BlobRef:
+        sha = sha256_hex(data)
+        name = sha + BLOB_EXT[encoding]
+        path = self.root / name
+        if not path.exists():
+            self.root.mkdir(parents=True, exist_ok=True)
+            tmp = self.root / f".{name}.{os.getpid()}"
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+        return BlobRef(blob_sha256=sha, blob_bytes=len(data), encoding=encoding,
+                       locations=[Location(store="local", path=name)])
+
+    def get(self, ref: BlobRef) -> Optional[bytes]:
+        """The bytes, or None when this store lacks them; refuses bytes that do not hash as stated."""
+        names = [Path(l.path).name for l in ref.locations] + [ref.blob_sha256 + BLOB_EXT.get(ref.encoding, "")]
+        for name in dict.fromkeys(names):
+            path = self.root / name
+            if path.is_file():
+                data = path.read_bytes()
+                if sha256_hex(data) != ref.blob_sha256:
+                    raise LedgerIntegrityError(f"{path} does not hash to {ref.blob_sha256}")
+                return data
+        return None
+
+    def package(self, rec: "BundleRecord") -> Optional[list]:
+        """A bundle's archived package, or None."""
+        data = self.get(rec.blob)
+        if data is None:
+            return None
+        try:
+            obj = json.loads(gzip.decompress(data) if rec.blob.encoding.startswith("gzip") else data)
+        except (OSError, ValueError):
+            return None
+        return obj["PAYLOAD"] if isinstance(obj, dict) and "PAYLOAD" in obj else obj
+
+    def request_input(self, rec: "BundleRecord", which: str) -> Optional[Any]:
+        """One of a bundle's archived inputs, parsed, or None."""
+        if rec.request is None:
+            return None
+        data = self.get(rec.request[which])
+        if data is None:
+            return None
+        try:
+            return json.loads(data)
+        except ValueError:
+            return None
+
+    def prov_view(self, rec: "BundleRecord") -> Optional["ProvView"]:
+        payload = self.package(rec)
+        session = self.request_input(rec, "session")
+        if payload is None or not isinstance(session, dict):
+            return None
+        try:
+            return prov_values(payload, session)
+        except EvidenceLayoutError:
+            return None
 
 
 class InputRef(BaseModel):
@@ -600,56 +672,6 @@ def prov_values(payload: list, session: dict) -> Optional[ProvView]:
     return ProvView(values=values, occurrences=occ, conflicts=conflicts) if values else None
 
 
-def _local_bytes(ref: BlobRef) -> Optional[bytes]:
-    loc = next((l for l in ref.locations if l.store == "local"), None)
-    if loc is None:
-        return None
-    for cand in (Path(loc.path), Path.cwd() / loc.path):
-        if cand.is_file():
-            try:
-                data = cand.read_bytes()
-            except OSError:
-                return None
-            return data if sha256_hex(data) == ref.blob_sha256 else None
-    return None
-
-
-def local_package(rec: "BundleRecord") -> Optional[list]:
-    """A bundle's archived package from its `local` location, or None."""
-    data = _local_bytes(rec.blob)
-    if data is None:
-        return None
-    try:
-        obj = json.loads(gzip.decompress(data) if rec.blob.encoding.startswith("gzip") else data)
-    except (OSError, ValueError):
-        return None
-    return obj["PAYLOAD"] if isinstance(obj, dict) and "PAYLOAD" in obj else obj
-
-
-def local_request_blob(rec: "BundleRecord", which: str) -> Optional[Any]:
-    """One of a bundle's archived request inputs, parsed from its `local` blob, or None."""
-    if rec.request is None:
-        return None
-    data = _local_bytes(rec.request[which])
-    if data is None:
-        return None
-    try:
-        return json.loads(data)
-    except ValueError:
-        return None
-
-
-def prov_view_of_record(rec: "BundleRecord") -> Optional[ProvView]:
-    payload = local_package(rec)
-    session = local_request_blob(rec, "session")
-    if payload is None or not isinstance(session, dict):
-        return None
-    try:
-        return prov_values(payload, session)
-    except EvidenceLayoutError:
-        return None
-
-
 # ── ledger interface ─────────────────────────────────────────────────────────
 
 
@@ -660,6 +682,8 @@ class Receipt(BaseModel):
 
 
 class Ledger(ABC):
+    blobs: BlobStore  # the archived packages and inputs this ledger's records point at
+
     """Append-only; no key is ever written twice."""
 
     @abstractmethod
@@ -786,43 +810,64 @@ class Ledger(ABC):
 
 
 class FileLedger(Ledger):
-    """Append-only JSONL ledger with a hash chain: each line is one transaction
+    """Append-only JSONL ledger with a hash chain, in one directory:
+    `ledger.jsonl`, `ledger.lock` and `blobs/`. Each line is one transaction
     `{tx, ts, prev, entries:[{key, value, content_sha256}], hash}` with
-    `hash = sha256(prev || canonical({tx, ts, entries}))`."""
+    `hash = sha256(prev || canonical({tx, ts, entries}))`. One host: writers
+    serialize on an advisory flock and re-check keys under it."""
 
-    def __init__(self, path: str | Path):
-        self.path = Path(path)
+    FILE, LOCK, BLOBS = "ledger.jsonl", "ledger.lock", "blobs"
+
+    def __init__(self, directory: str | Path):
+        self.dir = Path(directory)
+        self.path = self.dir / self.FILE
+        self.blobs = BlobStore(self.dir / self.BLOBS)
         self._txs: List[dict] = []
         self._latest: Dict[str, Tuple[int, dict]] = {}
-        if self.path.exists():
-            self._load()
+        self._offset = 0
+        self._catch_up(strict=True)
 
     @staticmethod
     def _tx_hash(prev: str, tx: int, ts: str, entries: List[dict]) -> str:
         body = canonical_json({"tx": tx, "ts": ts, "entries": entries})
         return sha256_hex(prev.encode("ascii") + body)
 
-    def _load(self) -> None:
-        prev = GENESIS
-        with open(self.path, "r", encoding="utf-8") as f:
-            for lineno, line in enumerate(f, 1):
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    tx = json.loads(line)
-                except json.JSONDecodeError as e:
-                    raise LedgerIntegrityError(f"{self.path}:{lineno}: not JSON ({e})")
-                expected = self._tx_hash(prev, tx["tx"], tx["ts"], tx["entries"])
-                if tx.get("prev") != prev or tx.get("hash") != expected:
-                    raise LedgerIntegrityError(f"{self.path}:{lineno}: chain broken at tx {tx.get('tx')}")
-                if tx["tx"] != len(self._txs) + 1:
-                    raise LedgerIntegrityError(f"{self.path}:{lineno}: tx numbering gap at {tx['tx']}")
-                for e in tx["entries"]:
-                    if sha256_hex(e["value"].encode("utf-8")) != e["content_sha256"]:
-                        raise LedgerIntegrityError(f"{self.path}:{lineno}: value of {e['key']} does not match its hash")
-                self._index(tx)
-                prev = tx["hash"]
+    def _catch_up(self, strict: bool = False) -> None:
+        """Index what was appended since the last read. A tail without its
+        newline is another writer mid-append (ignored) or a torn file
+        (refused when `strict`, as under the write lock)."""
+        if not self.path.exists():
+            return
+        with open(self.path, "rb") as f:
+            f.seek(self._offset)
+            data = f.read()
+        cut = data.rfind(b"\n") + 1
+        if cut < len(data):
+            if strict:
+                raise LedgerIntegrityError(f"{self.path}: torn tail after tx {len(self._txs)}")
+            data = data[:cut]
+        if not data:
+            return
+        prev = self._txs[-1]["hash"] if self._txs else GENESIS
+        for line in data.decode("utf-8").splitlines():
+            if not line.strip():
+                continue
+            lineno = len(self._txs) + 1
+            try:
+                tx = json.loads(line)
+            except json.JSONDecodeError as e:
+                raise LedgerIntegrityError(f"{self.path}:{lineno}: not JSON ({e})")
+            expected = self._tx_hash(prev, tx["tx"], tx["ts"], tx["entries"])
+            if tx.get("prev") != prev or tx.get("hash") != expected:
+                raise LedgerIntegrityError(f"{self.path}:{lineno}: chain broken at tx {tx.get('tx')}")
+            if tx["tx"] != lineno:
+                raise LedgerIntegrityError(f"{self.path}:{lineno}: tx numbering gap at {tx['tx']}")
+            for e in tx["entries"]:
+                if sha256_hex(e["value"].encode("utf-8")) != e["content_sha256"]:
+                    raise LedgerIntegrityError(f"{self.path}:{lineno}: value of {e['key']} does not match its hash")
+            self._index(tx)
+            prev = tx["hash"]
+        self._offset += len(data)
 
     def _index(self, tx: dict) -> None:
         self._txs.append(tx)
@@ -830,21 +875,20 @@ class FileLedger(Ledger):
             self._latest[e["key"]] = (tx["tx"], json.loads(e["value"]))
 
     def verify_chain(self) -> int:
-        """Re-read the file and verify every link; returns the tx count."""
-        fresh = FileLedger.__new__(FileLedger)
-        fresh.path, fresh._txs, fresh._latest = self.path, [], {}
-        if self.path.exists():
-            fresh._load()
-        return len(fresh._txs)
+        """Re-read the whole file and verify every link; returns the tx count."""
+        return len(FileLedger(self.dir))
 
     def exists(self, key: str) -> bool:
+        self._catch_up()
         return key in self._latest
 
     def get_record(self, key: str) -> Optional[LedgerRecord]:
+        self._catch_up()
         hit = self._latest.get(key)
         return parse_record(hit[1]) if hit else None
 
     def tx_of(self, key: str) -> Optional[int]:
+        self._catch_up()
         hit = self._latest.get(key)
         return hit[0] if hit else None
 
@@ -855,27 +899,41 @@ class FileLedger(Ledger):
         for rec in records:
             value = rec.canonical().decode("utf-8")
             entries.append({"key": key_for(rec), "value": value, "content_sha256": sha256_hex(value.encode("utf-8"))})
-        prev = self._txs[-1]["hash"] if self._txs else GENESIS
-        tx_no = len(self._txs) + 1
-        ts = utc_now()
-        tx = {"tx": tx_no, "ts": ts, "prev": prev, "entries": entries, "hash": self._tx_hash(prev, tx_no, ts, entries)}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(tx, separators=(",", ":"), ensure_ascii=False) + "\n")
-        self._index(tx)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with open(self.dir / self.LOCK, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self._catch_up(strict=True)
+            for e in entries:  # the precondition, re-checked under the lock
+                if e["key"] in self._latest:
+                    exc = DuplicateNonceError if e["key"].startswith("bundle/") else LedgerError
+                    raise exc(f"{e['key']} is already in the ledger")
+            prev = self._txs[-1]["hash"] if self._txs else GENESIS
+            tx_no = len(self._txs) + 1
+            ts = utc_now()
+            tx = {"tx": tx_no, "ts": ts, "prev": prev, "entries": entries, "hash": self._tx_hash(prev, tx_no, ts, entries)}
+            line = (json.dumps(tx, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+            with open(self.path, "ab") as f:
+                f.write(line)
+                f.flush()
+                os.fsync(f.fileno())
+            self._index(tx)
+            self._offset += len(line)
         return Receipt(tx=tx_no, keys=[e["key"] for e in entries], verified=True)
 
     def history(self) -> Iterator[Tuple[int, str, LedgerRecord]]:
+        self._catch_up()
         for tx in self._txs:
             for e in tx["entries"]:
                 yield tx["tx"], e["key"], parse_record(json.loads(e["value"]))
 
     def db_name(self) -> str:
-        return self.path.stem
+        return self.dir.name
 
     def state(self) -> dict:
+        self._catch_up()
         return {"kind": "file", "db": self.db_name(), "tx_id": len(self._txs),
                 "tx_hash_hex": self._txs[-1]["hash"] if self._txs else GENESIS}
 
     def __len__(self) -> int:
+        self._catch_up()
         return len(self._txs)

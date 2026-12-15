@@ -106,5 +106,5 @@ def test_bad_login_fails_closed(immudb_server, tmp_path):
 
 
 def test_open_ledger_picks_the_file_backend_when_configured(tmp_path):
-    led = open_ledger(LedgerConfig(file_ledger=str(tmp_path / "l.jsonl"), password="x"))
+    led = open_ledger(LedgerConfig(ledger_dir=str(tmp_path / "l"), password="x"))
     assert led.state()["kind"] == "file"

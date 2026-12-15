@@ -62,8 +62,9 @@ whether those may be published or used as a reference.
 
 Configuration (environment `CVM_LEDGER_*` or a config file, never flags):
 CVM binary, ASP directory, PATH prepend; ledger host, port, db, user,
-password file, or a file-ledger path for tests; verifying key path; minimum
-assurance and per-protocol exceptions; state dir (appraiser id, blob store).
+password file, or a file-ledger directory (`CVM_LEDGER_DIR`); verifying key
+path; minimum assurance and per-protocol exceptions; state dir (appraiser
+id, immudb root state, the immudb backend's blob store).
 
 ## 3. Directories
 
@@ -92,6 +93,25 @@ and `appraise`:
 
 Nothing derived is stored: bid, hashes and slot layout are computed at
 publish or appraise time from these files.
+
+**Storage.** Every ledger owns a blob store: content-addressed files
+`<sha256>.json.gz` (a CVM response) and `<sha256>.json` (an input as sent, or
+an appraisal's component list). A record's blob locations are those
+filenames, relative to whichever store holds them, so a receiving store
+resolves by hash and no record is rewritten when a ledger moves or is pushed.
+The immudb backend keeps its store under the state dir. The file backend is
+one directory, `CVM_LEDGER_DIR` (decided 2026-12-15):
+
+    <ledger-dir>/
+      ledger.jsonl   one transaction per line: {tx, ts, prev, entries:[{key, value, content_sha256}], hash}
+                     hash = sha256(prev || canonical({tx, ts, entries})); refused on any broken link
+      ledger.lock    advisory flock held for a write: catch up, re-check keys, append, fsync
+      blobs/         the blob store
+
+It is a single-host store: `flock` is advisory and local. A tail without its
+newline is another writer mid-append to a reader, and a torn file to a
+writer, which refuses. Porting a file ledger to immudb is replaying its
+transactions in order through the same write path and copying `blobs/`.
 
 ## 4. Semantics that differ from pybb
 

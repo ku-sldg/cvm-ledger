@@ -10,6 +10,8 @@ from pydantic import ValidationError
 
 from cvm_ledger.config import load_appraiser_id
 from cvm_ledger.ledger import (
+    BlobStore,
+    Location,
     BlessingRecord,
     BlobRef,
     BundleRecord,
@@ -289,7 +291,7 @@ def test_unknown_asp_type_is_a_layout_error():
 
 
 def test_commit_bundles_round_trip_pointers_and_duplicate_refusal(tmp_path):
-    led = FileLedger(tmp_path / "ledger.jsonl")
+    led = FileLedger(tmp_path / "ledger")
     m = _measurement_bundle()
     a = _appraisal_bundle(m)
     receipt = led.commit_bundles([m, a])
@@ -308,7 +310,7 @@ def test_commit_bundles_round_trip_pointers_and_duplicate_refusal(tmp_path):
 
 
 def test_commit_bundles_rejects_inconsistent_batches(tmp_path):
-    led = FileLedger(tmp_path / "l.jsonl")
+    led = FileLedger(tmp_path / "l")
     m = _measurement_bundle()
     with pytest.raises(LedgerError, match="empty"):
         led.commit_bundles([])
@@ -321,7 +323,7 @@ def test_commit_bundles_rejects_inconsistent_batches(tmp_path):
 
 
 def test_many_appraisals_over_one_measurement(tmp_path):
-    led = FileLedger(tmp_path / "l.jsonl")
+    led = FileLedger(tmp_path / "l")
     m = _measurement_bundle()
     live = _appraisal_bundle(m)
     led.commit_bundles([m, live])
@@ -340,7 +342,7 @@ def test_many_appraisals_over_one_measurement(tmp_path):
 
 
 def test_blessings_are_per_measurement_bundle_and_the_latest_wins(tmp_path):
-    led = FileLedger(tmp_path / "l.jsonl")
+    led = FileLedger(tmp_path / "l")
     r1 = _measurement_bundle(secrets.token_bytes(32))
     r2 = _measurement_bundle(secrets.token_bytes(32))
     other = _measurement_bundle(secrets.token_bytes(32), protocol="other")
@@ -365,15 +367,15 @@ def test_blessings_are_per_measurement_bundle_and_the_latest_wins(tmp_path):
 
 
 def test_chain_persists_reloads_and_detects_tampering(tmp_path):
-    path = tmp_path / "l.jsonl"
-    led = FileLedger(path)
+    led = FileLedger(tmp_path / "l")
+    path = led.path
     m = _measurement_bundle()
     a = _appraisal_bundle(m)
     led.commit_bundles([m, a])
     led.commit_blessing(BlessingRecord(bundle_bid=m.bid, protocol_id="proto"))
     assert led.verify_chain() == 2
 
-    reloaded = FileLedger(path)
+    reloaded = FileLedger(tmp_path / "l")
     assert len(reloaded) == 2 and reloaded.latest_blessing("proto").bundle_bid == m.bid
     assert reloaded.tx_of(f"bundle/{m.bid}") == 1 and reloaded.tx_of(f"blessing/{m.bid}") == 2
 
@@ -382,11 +384,53 @@ def test_chain_persists_reloads_and_detects_tampering(tmp_path):
     assert tampered != lines[0]
     path.write_text("\n".join([tampered] + lines[1:]) + "\n")
     with pytest.raises(LedgerIntegrityError):
-        FileLedger(path)
+        FileLedger(tmp_path / "l")
 
     path.write_text(lines[1] + "\n")
     with pytest.raises(LedgerIntegrityError):
-        FileLedger(path)
+        FileLedger(tmp_path / "l")
+
+
+def test_two_writers_on_one_file_ledger_chain_correctly(tmp_path):
+    a = FileLedger(tmp_path / "l")
+    b = FileLedger(tmp_path / "l")  # opened before a writes: its view is stale
+    m1, m2 = _measurement_bundle(secrets.token_bytes(32)), _measurement_bundle(secrets.token_bytes(32))
+    a.commit_bundles([m1])
+    assert b.commit_bundles([m2]).tx == 2  # b caught up under the lock and chained on a's tx
+    assert a.exists(f"bundle/{m2.bid}") and len(a) == 2 and len(b) == 2
+    with pytest.raises(DuplicateNonceError):  # the precondition holds across instances
+        b.commit_bundles([m1])
+    assert FileLedger(tmp_path / "l").verify_chain() == 2
+    a.commit_blessing(BlessingRecord(bundle_bid=m1.bid, protocol_id="proto"))
+    with pytest.raises(LedgerError, match="already in the ledger"):  # a non-bundle key, straight at the write
+        b._write_batch([BlessingRecord(bundle_bid=m1.bid, protocol_id="proto")])
+
+
+def test_a_torn_tail_is_ignored_by_readers_and_refused_by_writers(tmp_path):
+    led = FileLedger(tmp_path / "l")
+    led.commit_bundles([_measurement_bundle()])
+    with open(led.path, "ab") as f:
+        f.write(b'{"tx":2,"ts":"')  # a writer died mid-append
+    with pytest.raises(LedgerIntegrityError, match="torn tail"):
+        FileLedger(tmp_path / "l")
+    assert len(led) == 1  # an open reader keeps working on the complete prefix
+    with pytest.raises(LedgerIntegrityError, match="torn tail"):
+        led.commit_bundles([_measurement_bundle(secrets.token_bytes(32))])
+
+
+def test_blob_store_is_content_addressed_and_checks_hashes(tmp_path):
+    store = BlobStore(tmp_path / "blobs")
+    ref = store.put(b"hello", "json")
+    assert ref.blob_bytes == 5 and ref.locations == [Location(store="local", path=f"{ref.blob_sha256}.json")]
+    assert store.put(b"hello", "json") == ref and len(list((tmp_path / "blobs").iterdir())) == 1
+    assert store.get(ref) == b"hello"
+    assert BlobStore(tmp_path / "elsewhere").get(ref) is None
+    # a location from another store still resolves here, by filename
+    moved = ref.model_copy(update={"locations": [Location(store="s3://bucket", path=f"x/{ref.blob_sha256}.json")]})
+    assert store.get(moved) == b"hello"
+    (tmp_path / "blobs" / f"{ref.blob_sha256}.json").write_bytes(b"hellp")
+    with pytest.raises(LedgerIntegrityError):
+        store.get(ref)
 
 
 def test_appraiser_id_is_created_once_and_opaque(tmp_path):

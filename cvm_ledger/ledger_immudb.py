@@ -31,7 +31,7 @@ from .ledger import (
     Receipt,
     key_for,
     parse_record,
-    prov_view_of_record,
+    BlobStore,
 )
 
 MIRROR_TABLE = "attestation_records"
@@ -66,7 +66,7 @@ def _client_module():
     return ImmudbClient, KeyValue, PersistentRootService
 
 
-def mirror_row(key: str, rec: Any) -> Dict[str, Any]:
+def mirror_row(key: str, rec: Any, blobs: BlobStore) -> Dict[str, Any]:
     d = rec.to_dict()
     passed: Optional[bool] = None
     input_bid = ""
@@ -80,7 +80,7 @@ def mirror_row(key: str, rec: Any) -> Dict[str, Any]:
         input_bid = d.get("bundle_bid") or ""
     prov, cvm_version = "", ""
     if rec.kind == "bundle":
-        view = prov_view_of_record(rec)
+        view = blobs.prov_view(rec)
         prov = "true" if view is not None else "false"
         if view is not None:
             cvm_version = view.cvm_version
@@ -98,8 +98,9 @@ class ImmudbLedger(Ledger):
         self.config = config
         ImmudbClient, KeyValue, PersistentRootService = _client_module()
         self._KeyValue = KeyValue
+        state_dir = Path(os.path.expanduser(config.state_dir))
+        self.blobs = BlobStore(state_dir / config.blob_dir)
         if client is None:
-            state_dir = Path(os.path.expanduser(config.state_dir))
             state_dir.mkdir(parents=True, exist_ok=True)
             state_file = state_dir / f"immudb_state_{config.host}_{config.port}_{config.db}"
             client = ImmudbClient(f"{config.host}:{config.port}", rs=PersistentRootService(str(state_file)))
@@ -154,7 +155,7 @@ class ImmudbLedger(Ledger):
     def rebuild_mirror(self) -> int:
         n = 0
         for _tx, key, rec in self.history():
-            self._mirror([mirror_row(key, rec)])
+            self._mirror([mirror_row(key, rec, self.blobs)])
             n += 1
         return n
 
@@ -214,7 +215,7 @@ class ImmudbLedger(Ledger):
         except Exception as e:
             raise LedgerError(f"post-write verification failed: {e}") from e
         try:  # a derived view; a failure here never undoes the KV tx
-            self._mirror([mirror_row(k, r) for k, r in zip(keys, records)])
+            self._mirror([mirror_row(k, r, self.blobs) for k, r in zip(keys, records)])
         except Exception as e:
             sys.stderr.write(f"[cvm-ledger] SQL mirror write failed (KV tx {tx} stands): {e}\n")
         return Receipt(tx=tx, keys=keys, verified=verified)
@@ -258,11 +259,11 @@ class ImmudbLedger(Ledger):
 
 
 def open_ledger(config: LedgerConfig) -> Ledger:
-    """The configured backend: a FileLedger when `file_ledger` is set, else immudb."""
-    if config.file_ledger:
+    """The configured backend: a FileLedger when `ledger_dir` is set, else immudb."""
+    if config.ledger_dir:
         from .ledger import FileLedger
 
-        return FileLedger(config.file_ledger)
+        return FileLedger(config.ledger_dir)
     return ImmudbLedger(config)
 
 

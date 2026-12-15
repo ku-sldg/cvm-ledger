@@ -21,7 +21,7 @@ def env(tmp_path, monkeypatch):
     cfg = CvmConfig()
     if not os.path.isfile(cfg.cvm_binary) or not os.path.isfile(os.path.join(cfg.asp_bin, "generate_nonce")):
         pytest.skip("CVM binary or ASP binaries not built")
-    monkeypatch.setenv("CVM_LEDGER_FILE", str(tmp_path / "ledger.jsonl"))
+    monkeypatch.setenv("CVM_LEDGER_DIR", str(tmp_path / "ledger"))
     monkeypatch.setenv("CVM_LEDGER_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("CVM_LEDGER_IMMUDB_PASSWORD", "unused")
     proto = bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a")
@@ -32,7 +32,7 @@ def env(tmp_path, monkeypatch):
     shutil.copy(first["filepath"], editable)
     first["filepath"] = str(editable)
     (proto / "asp_args.json").write_text(json.dumps(args, indent=1))
-    return {"proto": str(proto), "ledger": tmp_path / "ledger.jsonl", "tmp": tmp_path,
+    return {"proto": str(proto), "ledger": tmp_path / "ledger", "tmp": tmp_path,
             "editable": editable, "edited_targ": first["asp_targid"]}
 
 

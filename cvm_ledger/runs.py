@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from .bundle_dir import Bundle
-from .common import DuplicateNonceError, EvidenceLayoutError, LedgerError, assurance_at_least, canonical_json, sha256_hex
+from .common import DuplicateNonceError, EvidenceLayoutError, LedgerError, assurance_at_least, canonical_json
 from .config import LedgerConfig, load_appraiser_id, tool_version
 from .copland import empty_evidence
 from .cvm import CvmClient, ProtocolDir
@@ -34,9 +34,9 @@ from .ledger import (
     PROV_ASP_COMPS,
     PROV_ASP_TYPES,
     BlobRef,
+    BlobStore,
     BundleRecord,
     Ledger,
-    Location,
     NonceInfo,
     PackageDescription,
     RequestFiles,
@@ -144,63 +144,33 @@ def measurement_request(lp: ProtocolDir) -> dict:
     return lp.request(term=measurement_term(lp), evidence=empty_evidence())
 
 
-# ── archive: content-addressed blobs under the state dir ─────────────────────
+# ── archive ──────────────────────────────────────────────────────────────────
 
 
-def blob_root(config: LedgerConfig) -> Path:
-    return Path(os.path.expanduser(config.state_dir)) / config.blob_dir
-
-
-def _store(root: Path, data: bytes, ext: str, encoding: str) -> BlobRef:
-    sha = sha256_hex(data)
-    path = root / f"{sha}{ext}"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        path.write_bytes(data)
-    return BlobRef(blob_sha256=sha, blob_bytes=len(data), encoding=encoding, locations=[Location(store="local", path=str(path))])
-
-
-def archive_response(response: dict, config: LedgerConfig) -> BlobRef:
+def archive_response(response: dict, store: BlobStore) -> BlobRef:
     """The CVM response, gzipped, content-addressed."""
-    return _store(blob_root(config), gzip.compress(json.dumps(response).encode("utf-8"), mtime=0), ".json.gz", "gzip+json")
+    return store.put(gzip.compress(json.dumps(response).encode("utf-8"), mtime=0), "gzip+json")
 
 
-def request_files(request: dict, manifest: dict, config: LedgerConfig) -> RequestFiles:
+def request_files(request: dict, manifest: dict, store: BlobStore) -> RequestFiles:
     """The four inputs as sent, canonical `json` blobs; a run of them
     reproduces the package's `input:*` slots."""
-    root = blob_root(config)
     parts = {"manifest": manifest, "session": request["ATTESTATION_SESSION"], "term": request["TERM"], "evidence": request["EVIDENCE"]}
-    return RequestFiles(**{k: _store(root, canonical_json(v), ".json", "json") for k, v in parts.items()})
-
-
-def resolve_local(ref: BlobRef) -> Optional[bytes]:
-    """The bytes of a blob by its `local` location, or None; refuses bytes whose hash is not the ref's."""
-    for loc in ref.locations:
-        if loc.store != "local":
-            continue
-        for cand in (Path(loc.path), Path.cwd() / loc.path):
-            if cand.is_file():
-                data = cand.read_bytes()
-                if sha256_hex(data) != ref.blob_sha256:
-                    raise LedgerError(f"{cand} does not hash to the ledger's {ref.blob_sha256}")
-                return data
-    return None
+    return RequestFiles(**{k: store.put(canonical_json(v), "json") for k, v in parts.items()})
 
 
 def fetch_package(ledger: Ledger, bid: str) -> Tuple[BundleRecord, list, dict]:
     """A stored bundle's record, package and the session it ran under."""
     rec = ledger.get(bid)
-    blob = resolve_local(rec.blob)
-    if blob is None:
-        raise LedgerError(f"no location of bundle {bid} resolves on this host")
-    obj = json.loads(gzip.decompress(blob) if rec.blob.encoding.startswith("gzip") else blob)
-    payload = obj["PAYLOAD"] if isinstance(obj, dict) and "PAYLOAD" in obj else obj
+    payload = ledger.blobs.package(rec)
+    if payload is None:
+        raise LedgerError(f"the package of bundle {bid} is not in this ledger's blob store")
     if rec.request is None:
         raise LedgerError(f"bundle {bid} archived no request")
-    sess = resolve_local(rec.request.session)
-    if sess is None:
-        raise LedgerError(f"the session blob of bundle {bid} does not resolve on this host")
-    return rec, payload, json.loads(sess)
+    session = ledger.blobs.request_input(rec, "session")
+    if not isinstance(session, dict):
+        raise LedgerError(f"the session of bundle {bid} is not in this ledger's blob store")
+    return rec, payload, session
 
 
 # ── records ──────────────────────────────────────────────────────────────────
@@ -241,16 +211,16 @@ def assurance_exception(desc: PackageDescription, config: LedgerConfig, protocol
     return reason
 
 
-def measurement_record(bundle: Bundle, desc: PackageDescription, config: LedgerConfig) -> BundleRecord:
+def measurement_record(bundle: Bundle, desc: PackageDescription, ledger: Ledger, config: LedgerConfig) -> BundleRecord:
     if desc.span_for("hashevidence") is not None:
         raise LedgerError("measurement bundle: package carries a hashevidence binding (is it an appraisal?)")
     return BundleRecord(
         bid=desc.bid, role="measurement", protocol_id=bundle.meta.protocol_id,
-        response_sha256=desc.response_sha256, blob=archive_response(bundle.response, config),
+        response_sha256=desc.response_sha256, blob=archive_response(bundle.response, ledger.blobs),
         rawev_count=desc.rawev_count, rawev_sha256=desc.rawev_sha256,
         nonce=NonceInfo(asp=desc.nonce.asp, b64=desc.nonce_b64), signature=desc.signature,
         exception_reason=assurance_exception(desc, config, bundle.meta.protocol_id),
-        request=request_files(bundle.request, bundle.manifest, config), **record_env(config))
+        request=request_files(bundle.request, bundle.manifest, ledger.blobs), **record_env(config))
 
 
 # ── the acts ─────────────────────────────────────────────────────────────────
@@ -271,7 +241,7 @@ def publish_measurement(bundle: Bundle, ledger: Ledger, config: LedgerConfig) ->
     and is refused the second time."""
     if bundle.meta.role != "measurement":
         raise LedgerError(f"publish_measurement: bundle role is {bundle.meta.role}")
-    rec = measurement_record(bundle, describe(bundle), config)
+    rec = measurement_record(bundle, describe(bundle), ledger, config)
     if ledger.exists(f"bundle/{rec.bid}"):
         raise DuplicateNonceError(f"bundle {rec.bid} is already in the ledger")
     ledger.commit_bundles([rec])

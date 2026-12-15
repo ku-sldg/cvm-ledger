@@ -43,13 +43,13 @@ def proto(tmp_path) -> ProtocolDir:
 
 @pytest.fixture
 def config(tmp_path) -> LedgerConfig:
-    return LedgerConfig(file_ledger=str(tmp_path / "ledger.jsonl"), state_dir=str(tmp_path / "state"),
+    return LedgerConfig(ledger_dir=str(tmp_path / "ledger"), state_dir=str(tmp_path / "state"),
                         password="unused", appraiser_id="ap-test", verify_key_path="/nonexistent.pem")
 
 
 @pytest.fixture
 def ledger(config) -> FileLedger:
-    return FileLedger(config.file_ledger)
+    return FileLedger(config.ledger_dir)
 
 
 @pytest.fixture
@@ -226,7 +226,7 @@ def test_publish_refuses_an_appraisal_whose_judged_bundle_is_elsewhere(proto, co
     client = SynthClient(TARGETS)
     r2 = publish_measurement(run_measurement(client, proto), ledger, config)
     bundle = run_appraisal(client, ledger, r2.bid)
-    other = FileLedger(tmp_path / "other.jsonl")
+    other = FileLedger(tmp_path / "other")
     with pytest.raises(LedgerError, match="not in the ledger"):
         publish_appraisal(bundle, other, config, summ)
 
@@ -269,7 +269,7 @@ def test_attest_without_a_reference_keeps_the_measurement(proto, config, ledger,
 
 @pytest.fixture
 def cli_env(tmp_path, monkeypatch, proto, summ):
-    monkeypatch.setenv("CVM_LEDGER_FILE", str(tmp_path / "ledger.jsonl"))
+    monkeypatch.setenv("CVM_LEDGER_DIR", str(tmp_path / "ledger"))
     monkeypatch.setenv("CVM_LEDGER_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("CVM_LEDGER_IMMUDB_PASSWORD", "unused")
     client = SynthClient(TARGETS)

@@ -29,5 +29,7 @@ python -m venv .venv && .venv/bin/pip install -e '.[dev,immudb]'
 ```
 
 Configuration is read from `CVM_LEDGER_*` environment variables (see
-`cvm_ledger/config.py`); tests start their own immudb when the binary is on
-PATH and skip otherwise.
+`cvm_ledger/config.py`). Without immudb, `CVM_LEDGER_DIR=<dir>` keeps the
+ledger as a hash-chained `ledger.jsonl` beside its `blobs/` in one directory
+(single host; see the design doc, section 3). Tests start their own immudb
+when the binary is on PATH and skip otherwise.

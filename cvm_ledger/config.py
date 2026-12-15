@@ -58,15 +58,15 @@ class LedgerConfig(BaseModel):
     # CVM_LEDGER_IMMUDB_PASSWORD, else <state_dir>/immudb_password (never a value in code)
     password: str = Field(default_factory=lambda: _env("IMMUDB_PASSWORD")
                           or _read_secret(os.path.join(default_state_dir(), "immudb_password")))
-    # a JSONL file ledger instead of immudb (tests, no-server use)
-    file_ledger: Optional[str] = Field(default_factory=lambda: _env("FILE") or None)
+    # a file ledger directory (ledger.jsonl, ledger.lock, blobs/) instead of immudb: one host, no server
+    ledger_dir: Optional[str] = Field(default_factory=lambda: _env("DIR") or None)
     state_dir: str = Field(default_factory=default_state_dir)
     # the verifying public key (the copy baked into sig_appr); its fingerprint is every record's committer_fp
     verify_key_path: str = Field(default_factory=lambda: _env(
         "VERIFY_KEY", os.path.expanduser("~/Claude_workspace/asp-libs/common_files/unsecure_pub_key_dont_use.pem")))
     min_assurance: AssuranceLevel = "signed+nonce"
     assurance_exceptions: Dict[str, str] = {}  # protocol_id -> reason
-    blob_dir: str = "blobs"  # under state_dir: content-addressed archived packages and request inputs
+    blob_dir: str = "blobs"  # immudb backend: the blob store under state_dir
     appraiser_id: Optional[str] = None  # None: load or create under state_dir
 
 

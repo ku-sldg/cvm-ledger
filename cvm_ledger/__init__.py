@@ -19,6 +19,7 @@ from .appraise import appraise, attest, inject_goldens, interpret, publish_appra
 from .summarizer import Component, Summarizer, VerifiedSummarizer
 from .runs import fetch_package, ledger_protocol, measurement_request, measurement_term, publish_measurement, run_measurement
 from .ledger import (
+    BlobStore,
     BlessingRecord,
     BlobRef,
     BundleRecord,
