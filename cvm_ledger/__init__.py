@@ -47,3 +47,4 @@ from .ledger import (
 )
 
 __all__ = [n for n in dir() if not n.startswith("_")]
+from .sync import SyncReport, open_locator, references, sync

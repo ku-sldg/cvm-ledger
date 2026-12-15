@@ -929,12 +929,15 @@ class FileLedger(Ledger):
         self._txs: List[dict] = []
         self._latest: Dict[str, Tuple[int, dict]] = {}
         self._offset = 0
+        self.sync_from: Optional[dict] = None  # set by sync: {db, tx, head} of the source, written as `from`
         self._catch_up(strict=True)
 
     @staticmethod
-    def _tx_hash(prev: str, tx: int, ts: str, entries: List[dict]) -> str:
-        body = canonical_json({"tx": tx, "ts": ts, "entries": entries})
-        return sha256_hex(prev.encode("ascii") + body)
+    def _tx_hash(prev: str, tx: int, ts: str, entries: List[dict], origin: Optional[dict] = None) -> str:
+        body = {"tx": tx, "ts": ts, "entries": entries}
+        if origin:
+            body["from"] = origin
+        return sha256_hex(prev.encode("ascii") + canonical_json(body))
 
     def _catch_up(self, strict: bool = False) -> None:
         """Index what was appended since the last read. A tail without its
@@ -961,7 +964,7 @@ class FileLedger(Ledger):
                 tx = json.loads(line)
             except json.JSONDecodeError as e:
                 raise LedgerIntegrityError(f"{self.path}:{lineno}: not JSON ({e})")
-            expected = self._tx_hash(prev, tx["tx"], tx["ts"], tx["entries"])
+            expected = self._tx_hash(prev, tx["tx"], tx["ts"], tx["entries"], tx.get("from"))
             if tx.get("prev") != prev or tx.get("hash") != expected:
                 raise LedgerIntegrityError(f"{self.path}:{lineno}: chain broken at tx {tx.get('tx')}")
             if tx["tx"] != lineno:
@@ -1014,7 +1017,10 @@ class FileLedger(Ledger):
             prev = self._txs[-1]["hash"] if self._txs else GENESIS
             tx_no = len(self._txs) + 1
             ts = utc_now()
-            tx = {"tx": tx_no, "ts": ts, "prev": prev, "entries": entries, "hash": self._tx_hash(prev, tx_no, ts, entries)}
+            tx = {"tx": tx_no, "ts": ts, "prev": prev, "entries": entries,
+                  "hash": self._tx_hash(prev, tx_no, ts, entries, self.sync_from)}
+            if self.sync_from:
+                tx["from"] = self.sync_from
             line = (json.dumps(tx, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
             with open(self.path, "ab") as f:
                 f.write(line)

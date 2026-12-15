@@ -109,3 +109,35 @@ def test_bad_login_fails_closed(immudb_server, tmp_path):
 def test_open_ledger_picks_the_file_backend_when_configured(tmp_path):
     led = open_ledger(LedgerConfig(ledger_dir=str(tmp_path / "l"), password="x"))
     assert led.state()["kind"] == "file"
+
+
+def test_a_file_ledger_merges_into_immudb_and_back(ledger, tmp_path):
+    """The scenario's merge step: a site's file ledger replayed into the
+    shared immudb, then pulled back by another site."""
+    from cvm_ledger.appraise import attest
+    from cvm_ledger.ledger import FileLedger
+    from cvm_ledger.prov import bless
+    from cvm_ledger.runs import fetch_package, publish_measurement, run_measurement
+    from cvm_ledger.sync import references, sync
+    from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir
+    from cvm_ledger.cvm import ProtocolDir
+
+    targets = [("hashfile", "a_targ", {"filepath": "/a"})]
+    proto = ProtocolDir.load(bare_protocol_dir(FIXTURES / "temp_control_aadl_slang_l1a", tmp_path / "l1a"))
+    cfg = LedgerConfig(ledger_dir=str(tmp_path / "site"), state_dir=str(tmp_path / "site-state"),
+                       password="unused", appraiser_id="ap-site0000", verify_key_path="/nonexistent.pem")
+    site = FileLedger(cfg.ledger_dir)
+    ref = publish_measurement(run_measurement(SynthClient(targets), proto), site, cfg)
+    bless(site, cfg, ref.bid, supersedes=[h.bundle_bid for h in ledger.blessing_heads("l1a")])
+    m, ap, _ = attest(SynthClient(targets), site, cfg, FakeSummarizer(), proto)
+
+    rep = sync(site, ledger)
+    assert rep.ok and rep.groups_written == 4 and rep.records_written == 5
+    assert ledger.get(m.bid) == m and ledger.appraisals_of(m.bid) == [ap] and ledger.head_blessing("l1a").bundle_bid == ref.bid
+    assert fetch_package(ledger, ref.bid)[1][0]["RawEv"]  # blobs are in immudb's store
+    assert ledger.mirror_query("SELECT COUNT(*) FROM attestation_records WHERE protocol_id = 'l1a'")[0][0] >= 4  # pointers carry no protocol
+    assert sync(site, ledger).records_skipped == 5
+
+    other = FileLedger(tmp_path / "other")
+    rep = sync(ledger, other, references(ledger, ["l1a"]))
+    assert rep.ok and other.head_blessing("l1a").bundle_bid == ref.bid and fetch_package(other, ref.bid)[1][0]["RawEv"]

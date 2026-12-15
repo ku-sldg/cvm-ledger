@@ -17,6 +17,7 @@ from .ledger_immudb import open_ledger
 from .prov import bless, show
 from .runs import publish_measurement, run_measurement
 from .summarizer import Component, VerifiedSummarizer, overall
+from .sync import everything, open_locator, references, sync
 
 EXIT_OK, EXIT_FAILED_VERDICT, EXIT_ERROR = 0, 1, 2
 
@@ -104,6 +105,24 @@ def cmd_attest(args) -> int:
     return print_verdict(components)
 
 
+def _report(report) -> int:
+    for line in report.lines():
+        print(line)
+    return EXIT_OK if report.ok else EXIT_ERROR
+
+
+def cmd_push(args) -> int:
+    config = LedgerConfig()
+    return _report(sync(open_ledger(config), open_locator(args.ledger, config)))
+
+
+def cmd_pull(args) -> int:
+    config = LedgerConfig()
+    source = open_locator(args.ledger, config)
+    include = references(source, args.protocol) if args.protocol else everything
+    return _report(sync(source, open_ledger(config), include))
+
+
 def cmd_show(args) -> int:
     print(json.dumps(show(open_ledger(LedgerConfig()), args.bid), indent=1))
     return EXIT_OK
@@ -149,6 +168,16 @@ def build_parser() -> argparse.ArgumentParser:
     at.add_argument("protocol_dir")
     at.add_argument("--against", metavar="REF")
     at.set_defaults(fn=cmd_attest)
+
+    loc = "a directory, immudb://user@host:port/db, or git:<clone path>"
+    pu = sub.add_parser("push", help="replay this ledger into another, blobs included")
+    pu.add_argument("ledger", help=loc)
+    pu.set_defaults(fn=cmd_push)
+
+    pl = sub.add_parser("pull", help="replay another ledger into this one: the named protocols' references, or everything")
+    pl.add_argument("ledger", help=loc)
+    pl.add_argument("--protocol", nargs="*", metavar="ID", help="take only these protocols' blessing chains and bundles")
+    pl.set_defaults(fn=cmd_pull)
 
     s = sub.add_parser("show", help="print a bundle's record, verdict and provenance view")
     s.add_argument("bid")
