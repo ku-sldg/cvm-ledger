@@ -354,3 +354,134 @@ Trust properties and assumptions of this flow are analysed separately once
 the mechanism is settled: the writer identity in each record versus the
 identity of whoever pushed it, a central ledger accepting bundles it has not
 itself appraised, and who may advance a blessing chain.
+
+## 13. Trust analysis of the sync flow (2026-12-15)
+
+What the mechanism of section 12 proves, what it assumes, and where a claim
+is only a claim. Grounded in the code as built: `sig` signs the flattened
+RawEv bytes under it; `sig_appr` verifies with the public key compiled into
+it; a receiving ledger re-derives nothing from a pushed record's package;
+`appraiser_id` is a random label in a file and `committer_fp` the
+fingerprint of whatever public key path the writer configured.
+
+### Parties and what each is trusted for
+
+| Party | Trusted for | Not trusted for |
+|---|---|---|
+| The measuring host: CVM, measurement ASPs, `sig` with its key | reading the targets honestly and drawing a fresh nonce | nothing else; its claims are what the rest checks |
+| The appraising host: CVM, companion ASPs, summarizer | comparing slots against the goldens it was handed | choosing the goldens: those come from the reference |
+| The operator who blesses | deciding which bundle is the reference | being distinguishable from any other writer (see gaps) |
+| A ledger backend | keeping what it was given and showing the same history to everyone | the truth of record fields it did not derive |
+| A pusher | having write access | the content it pushes; nothing it pushes is re-verified today |
+| GitHub, the immudb server, a file system | availability and, with proofs or a chain, tamper evidence | confidentiality; packages carry raw file bytes |
+
+### Properties that hold, and what each rests on
+
+- **A package cannot be altered after signing.** The slots are signed; a
+  changed byte fails `sig_appr`. Rests on the signing key being held only by
+  honest measuring hosts (see the first gap).
+- **One package per nonce, everywhere.** Content-derived keys with a
+  must-not-exist precondition in every backend, re-checked under the file
+  ledger's lock and server-side in immudb. A second package under a used
+  nonce is never a bundle and is recorded as an incident. Rests on nothing
+  but the storage rule.
+- **An appraisal is bound to the bytes it judged.** The `hashevidence` slot
+  of the appraisal package must equal the judged bundle's RawEv hash, checked
+  when the record is built. A forged pointer from a passing appraisal to a
+  different measurement fails this check.
+- **A verdict is re-checkable.** The appraisal package is kept; anyone with
+  the summarizer can re-read the verdicts from it. The summary's correctness
+  is a theorem of copland-evidence-tools.
+- **History is tamper-evident to a reader with an anchor.** immudb proves
+  inclusion and consistency against a root state the client holds; the file
+  chain refuses any altered or removed line; a synced transaction's `from.head`
+  pins the source's head at the time, so ledgers that sync with each other
+  anchor one another's pasts. Rests on the reader having seen an earlier head
+  (trust on first use); a reader with no anchor cannot tell a rewritten chain
+  from the original.
+- **A merge cannot silently change which reference a site uses.** The chain
+  head is explicit; a fork refuses rather than picks. Rests on the chain
+  rule alone.
+- **Replay is idempotent and stops rather than guesses.** Identical records
+  skip; a clash or a missing dependency stops the replay naming it.
+
+### Assumptions, in order of weight
+
+1. **The attester is honest.** Everything above establishes integrity and
+   provenance of records, not honesty of measurement. A measuring host that
+   lies about a file's bytes produces a valid, signed, fresh-looking package.
+   This is the standard remote-attestation position: the root of trust is
+   the measuring stack, and the ledger adds nothing to it.
+2. **The signing key is private to honest attesters.** Today it is not: one
+   keypair is compiled into every `sig` and `sig_appr` binary from
+   `common_files/unsecure_*_dont_use.pem`. Anyone who can build asp-libs can
+   sign. With that key, a packaged copy of the reference's slots under a fresh
+   nonce passes appraisal. Nothing in the ledger can detect this, because the
+   nonce is drawn by the attested system itself (`freshness` is `post-hoc`
+   on every record) and the provenance slots are bytes like any other.
+3. **Writer identity is a label.** `appraiser_id` is generated locally and
+   `committer_fp` is self-reported. Records say who wrote them; nothing
+   proves it. After a merge, the central ledger holds records from many
+   writers with no way to tell them apart that an attacker could not copy.
+4. **Access to a ledger is authority over it.** Whoever can write to a ledger
+   can bless, and a pushed blessing that supersedes the head moves every
+   puller's reference. Whoever can write to the git remote can rewrite
+   history for readers with no anchor. GitHub branch protection and immudb
+   users are the controls, and both are outside the ledger's own model.
+5. **Pull is trust in the source.** Pulling a protocol's chain from a ledger
+   adopts its blessings. Two independent blessers produce a fork, which
+   fails closed; one dishonest source does not.
+6. **Clocks and versions are self-reported.** `created_at` and `tool_version`
+   come from the writer.
+
+### Gaps, with the mitigation for each
+
+- **Nothing is re-derived on ingest.** A pusher can send a record whose
+  fields do not describe its package: a forged `rawev_sha256`, a claimed
+  signature, a wrong role or protocol. The record validator checks only that
+  the bid hashes the stated nonce. Appraisal would catch the mismatch for
+  that one bundle, but `show`, the chain head, and `pull` trust the record.
+  *Mitigation, cheap and decided:* sync re-describes every bundle's package
+  on arrival and refuses a record whose derived bid, RawEv hash, response
+  hash, signature presence or role disagree; applies the target's own
+  minimum assurance; and for an appraisal checks that every golden in the
+  archived request equals the stated reference's slot for that target (the
+  golden audit pybb had, not yet ported). Then a pushed record is a claim
+  the target has checked, not one it repeats.
+- **The evidence type is unsigned.** Target labels (`asp_targid`) live in the
+  EvidenceT, which the signature does not cover. Relabelling cannot forge a
+  pass, since every slot must still equal the golden of the label it
+  carries, but it can misattribute a failure or hide which target was
+  measured. The signed `prov:input:term` slot pins the term that was sent,
+  and the term carries the labels, so the check exists in principle: the
+  EvidenceT's events must agree with the archived term. *Mitigation:* that
+  agreement check, at appraisal and on ingest.
+- **One shared, published signing key.** *Mitigation:* a key per measuring
+  host, held in hardware where the host has it (`sig_tpm` is named in
+  `SIG_ASPS` and not built), the public keys enrolled in the ledger as
+  records, and `committer_fp` checked against them on ingest. This turns the
+  signature from "made by some CVM" into "made by this host".
+- **Blessings are unauthenticated.** *Mitigation:* a blessing carries a
+  signature by an operator key over its canonical content, and a ledger
+  accepts into a protocol's chain only blessings signed by a key enrolled
+  for that protocol. This is the one record kind whose authority matters
+  independently of the CVM, so it is the one to sign at the record level.
+- **No verifier-chosen nonce.** A relying party who wants freshness rather
+  than post-hoc evidence must supply the nonce: `attest --nonce <hex>` from
+  the verifier, with the nonce ASP reporting the supplied value and the
+  record marking `freshness: verifier`. Deferred: HAMR lifecycle attestation
+  is post-hoc by nature.
+- **No anchor for a first-time reader of the git ledger.** *Mitigation:*
+  publish the head hash out of band (a signed tag, a line in the project's
+  own repository), and protect the branch against force-push.
+
+### What this means for the scenario
+
+Within a deployment that controls its hosts, the flow is sound: a site's
+appraisal result is bound to the bytes it judged, judged against a reference
+the chain names, and reaches the central ledger and the mirror unaltered and
+exactly once. What the flow does not yet do is let the central ledger
+distinguish an honest site from a dishonest one, or check that what a site
+pushed is what its package says. The first gap's mitigation closes the
+second half of that at small cost and should be built next; the key work
+closes the first half and is the larger project.
