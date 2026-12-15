@@ -18,8 +18,9 @@ separately, whose output is a protocol directory (section 3).
 Dependencies: Python 3.11, pydantic, immudb-py, the built `cvm`, the ASP
 binaries, and copland-evidence-tools for the verified per-target summary and
 the evidence-type check (its `TypeCheck` action; branch
-`feature/typecheck-prov-elab`, which elaborates `prov` before typing, built
-against the pinned copland-spec `feature/prov`).
+`feature/typecheck-prov-elab`, which elaborates `prov` and merges the
+`prov:*` context before typing, built against the pinned copland-spec
+`feature/prov` with `Prov_Context.v`).
 
 ## 2. Interface
 
@@ -243,9 +244,11 @@ show      <abid2>           -> verdict and prov view
   the key by the record's `committer_fp` / `appraiser_id` label (section 13).
 - Appraisal policy: required companion ASPs or blessed CVM input
   configurations for an appraiser; when a blessing is itself appraised.
-- Moving `merge_prov_context` from the CVM into copland-spec so evidence-tools'
-  `TypeCheck` merges the built-in `prov:*` types as the CVM does; the ledger's
-  sessions already carry them.
+- *Done locally 2026-12-15:* `merge_prov_context` moved from the CVM into
+  copland-spec `Prov_Context.v`; the CVM imports it and evidence-tools
+  merges before both `TypeCheck` and `APPSUMM`, so the tools compute
+  against the context the CVM ran with and a bare session is accepted.
+  The ledger's own `prov:*` session entries are now redundant but harmless.
 - The CVM runs ill-typed terms. `typeof` (copland-spec TypeSys, which the
   verified summary and `TypeCheck` both rest on) refuses an EXTEND/InNone
   ASP over non-empty evidence (`tc_extend_in_none`); `eval`, which the
