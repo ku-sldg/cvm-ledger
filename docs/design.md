@@ -653,7 +653,9 @@ and extraction reads the convention slot rather than walking the package.
 - **`check_nonce` does both.** Well-formedness (32 bytes, not all zero),
   for a nonce from an untrusted source, and equality with `golden_b64`,
   which binds the appraisal to the challenge it was meant to answer. A
-  ledger ASP in asp-libs with `nonce_appr`'s body under the spec's name.
+  ledger ASP in asp-libs with `nonce_appr`'s body under the spec's name
+  (making it internal to the CVM like `prov:*` was considered and declined
+  2026-12-16: it stays an ordinary manifest-listed ASP).
   Its type is fixed by the spec as `EXTEND 1` (Will, 2026-12-16: the
   hard-coded REPLACE in `tc_appr_nonce` changes to EXTEND 1; clients do not
   get to choose a type for a built-in appraisal ASP), which agrees with the
