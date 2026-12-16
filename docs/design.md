@@ -610,46 +610,45 @@ for it. The two structural checks above are the next build; both are small.
 ## 14. Nonces as requester challenges (decided 2026-12-16)
 
 The nonce is Copland's `nonce_evt`, issued by the requester as initial
-evidence. Nonce generation stays outside the CVM. Design only; nothing
-here is built. Will's answers to the two type-system questions
-(2026-12-16, `docs/notes/typesys_questions_for_will.md`) are folded in.
+evidence. Nonce generation stays outside the CVM. Will's answers to the two
+type-system questions (2026-12-16, `docs/notes/typesys_questions_for_will.md`)
+are folded in. Revised 2026-12-16: `CPY` returns to Copland in place of
+`nonce_hold`, nonce ids are static labels with no ledger-level management,
+and extraction reads the convention slot rather than walking the package.
 
 ### Decisions
 
 - **The requester issues the nonce.** cvm-ledger draws 32 bytes from its
   CSPRNG, packages them as the request's EVIDENCE, RawEv the bytes and
-  EvidenceT `nonce_evt n`, and invokes the CVM. The CVM answers the
+  EvidenceT `nonce_evt 1`, and invokes the CVM. The CVM answers the
   challenge: `sig` signs over the slot and `prov:input:evidence` digests it.
   A remote challenger later is the same design with another party drawing
   the bytes; deferred.
-- **The measurement term is `lseq (bseq left_path (asp nonce_hold) (prov M)) SIG`.**
-  One `SIG` over the whole bundle. The nonce goes left into `nonce_hold`,
-  a `ledger-asps` ASP declared `EXTEND 1 InAll` whose output is a fixed
-  marker and whose companion is the always-pass `magic_appr`; it retains
-  the nonce beneath its slot. `prov M` runs on the empty right side, so no
+- **The measurement term is `lseq (bseq left_path cpy (prov M)) SIG`.**
+  One `SIG` over the whole bundle. The nonce goes left into `cpy`, the
+  identity phrase restored to Copland (an `ASP` constructor whose `eval` is
+  the identity and whose `typeof` leaves the type unchanged), so it stays
+  in the package untouched. `prov M` runs on the empty right side, so no
   measurement ASP receives the nonce, and `SIG` signs the nonce alongside
-  the measurements. `nonce_hold` exists only because the term language has
-  no identity phrase; it is `CPY` as a process. Cost: one slot and one
-  companion row per package. *Decided 2026-12-16:* proceed with
-  `nonce_hold`; re-evaluate restoring `CPY` to Copland later, which would
-  remove the slot, the binary and the manifest entry with no other change
-  to this design. No `generate_nonce` event. The package's key is the
-  nonce bytes. Confirmed with the rebuilt `TypeCheck` on the l1a protocol:
-  this term types over `nonce_evt 1` to
-  `sig (split (nonce_hold (nonce_evt 1)) (prov-stack … M))`; the naive
-  `lseq (prov M) SIG` over the same input is refused.
-- **The appraisal input is `split (nonce_evt k) judged`**, the appraiser's
+  the measurements. The package types to
+  `sig (split (nonce_evt 1) (prov-stack … M))`; the naive `lseq (prov M) SIG`
+  over the same input is refused by `TypeCheck`. `cpy` replaces the
+  `nonce_hold` ASP considered first: no slot, no binary, no companion, no
+  manifest entry. No `generate_nonce` event. The package's key is the nonce
+  bytes.
+- **The appraisal input is `split (nonce_evt 2) judged`**, the appraiser's
   fresh challenge beside the judged package, RawEv the nonce followed by
   the judged bytes. The term is `lseq (bseq both_paths (asp hashevidence) APPR) SIG`
-  with no nonce block. `hashevidence` now binds the appraiser's challenge
-  as well as the judged package; the merge check compares against both.
+  with no nonce block. `hashevidence` binds the appraiser's challenge as
+  well as the judged package. The package types to
+  `sig (split (hashevidence …) (split (check_nonce (nonce_evt 2)) (appr judged)))`.
 - **Nonce goldens live in the context.** `GlobalContext` gains
   `nonce_args : Map N_ID ASP_ARGS`. APPR on `nonce_evt n` looks up `n` and
   emits `check_nonce` with those args, exactly as it hands a judged event's
   args to its companion; a nonce with no entry is ill-typed for APPR, so a
   missing golden is refused by `TypeCheck` before a run. This is the nonce
   analogue of injected `golden_b64`: a `nonce_evt` has no args in the type,
-  so the context is the carrier. Measurement sessions carry an empty map;
+  so the context is the carrier. Measurement sessions carry no map;
   appraisal sessions carry exactly two entries (below).
 - **`check_nonce` does both.** Well-formedness (32 bytes, not all zero),
   for a nonce from an untrusted source, and equality with `golden_b64`,
@@ -661,24 +660,27 @@ here is built. Will's answers to the two type-system questions
   CVM's `well_formed_context`. Sessions declare it so. EXTEND is what lets
   the appraiser's nonce survive APPR as the appraisal's key; under REPLACE
   it would exist only inside the `hashevidence` digest.
-- **Nonce ids.** A fresh nonce takes the id one above the highest present
-  in the input evidence it sits beside: a measurement takes 1, its
-  appraisal 2, a re-appraisal 3. Branching copies a nonce under its one id,
-  which is the same nonce seen twice, not a clash. The id is stored on the
-  record beside the key. Ids are labels to the type system; the ledger
-  enforces their discipline (below).
+- **Nonce ids are static labels.** An id's only job is to let
+  `appr_procedure` pick the golden for a nonce position out of `nonce_args`
+  inside one CVM request. It carries no cryptographic content and means
+  nothing outside the request that defined it. The shapes fix the ids by
+  convention: a measurement is `nonce_evt 1`, an appraisal is
+  `split (nonce_evt 2) judged`, and `judged` carries its own `nonce_evt 1`.
+  The two positions need distinct ids only so they can have different
+  goldens. Nothing is allocated, stored or audited; the ledger's checks are
+  about bytes.
 - **Retired.** `generate_nonce`, `nonce_appr`, `APPRAISER_NONCE_ARGS`, the
-  nonce entries of `LEDGER_ASP_TYPES`, and the nonce-finding half of
-  `describe_package`; the span layout stays for goldens and the APPR
-  branch. `bid = nonce bytes (hex)`; the sha256 derivation bought nothing.
+  nonce entries of `LEDGER_ASP_TYPES`, and the nonce-finding and layout
+  halves of `describe_package`; the span layout stays for goldens and the
+  APPR branch. `bid = nonce bytes (hex)`; the sha256 derivation bought nothing.
 
 ### What the appraisal session says
 
 The ledger builds an appraisal session from the judged bundle's archived
-session plus `nonce_args = { n_m: {golden_b64: key(judged), asp_targid: "nonce_<n_m>"},
-k: {golden_b64: this nonce, asp_targid: "nonce_<k>"} }`, where `n_m` is the
-judged nonce's id and `k = n_m + 1`. The `asp_targid` lets the components
-table label the two `check_nonce` rows like every other row.
+session plus `nonce_args = { 1: {golden_b64: key(judged), asp_targid: "nonce_1"},
+2: {golden_b64: this nonce, asp_targid: "nonce_2"} }`. The `asp_targid`
+lets the components table label the two `check_nonce` rows like every
+other row.
 
 ### What check_nonce means in each position
 
@@ -693,44 +695,92 @@ Until a remote challenger exists every comparison is a confirmation. The
 design records this so no reader takes a passing `check_nonce` row for a
 freshness result.
 
-### Extraction and audit
+### Extraction
 
-- **The key is extracted by a verified tool.** A copland-evidence-tools
-  action (name open; `NonceOf`) takes the package, session and nonce id and
-  returns the slot's bytes, correct against `evt_stack_denotation`. The
-  ledger calls it for the key as it calls `TypeCheck` for the type.
-- **Nonce ids are consistent.** At publish and on merge, every `nonce_evt`
-  is extracted with its bytes; a package in which one id maps to two
-  different values is refused. This is what makes "golden for id n"
-  well-defined. The record's stored id must be the highest in the package.
-- **The goldens are the right ones.** On merge, an appraisal session's
-  `nonce_args` must be exactly the judged record's key under the judged id
-  and this record's key under its own id, both as the receiving ledger
-  derived them by extraction. Missing, extra or different entries are
-  refused. This turns `check_nonce`'s verdict from the pusher's assertion
-  into a claim checked against keys the auditor computed.
-- **The arguments came from the session.** `TypeCheck` recomputes the
-  EvidenceT, and under this design `typeof` emits the `check_nonce` args
-  from the context, so a package whose args disagree with its archived
-  session already fails the type check.
-- **The session is the one signed over.** The appraiser's
-  `prov:input:session` slot is the canonical digest of its session. The
-  ledger does not yet compare that slot to the archived session's digest;
-  this design needs that check (and so does section 13's "archived term is
-  the one that ran"). Recompute the four `prov:input` digests from the
-  archived manifest, session, term and evidence and compare to the signed
-  slots, at publish and on merge.
+`NonceOf` is a copland-evidence-tools action, the verified replacement for
+the nonce-finding half of `describe_package`. It takes the archived session
+and the package (EvidenceT with RawEv), merges the prov fragment into the
+context as the CVM did at intake, and returns the bytes in the convention
+nonce slot, with the id read from the type for convenience. No term, no id
+in the request. It is not a general walk over every evidence shape; a
+package of any other shape is refused, which is already the ledger's stance.
+
+Before answering it checks that the package has a denotation at its raw
+length (the spec's `evt_stack_denotation_size`), that the normalized type is
+one of the two convention shapes, and that the session types `sig`,
+`hashevidence` and `check_nonce` as EXTEND 1, REPLACE 1 and EXTEND 1. Those
+three entries fix the slot positions:
+
+| Package | Normalized type | Raw layout | Nonce slot |
+|---|---|---|---|
+| measurement | `sig (split (nonce_evt n) X)` | sig, nonce, X… | 1 |
+| appraisal | `sig (split (hashevidence …) (split (check_nonce (nonce_evt k)) (appr judged)))` | sig, digest, verdict, nonce, … | 3 |
+
+What is verified: two lemmas in copland-spec, one per shape, that under the
+denotation and those session entries the raw evidence decomposes as
+`sig :: nonce :: rest` or `sig :: digest :: verdict :: nonce :: rest`. The
+extractor returns the slot the lemmas name, so "these bytes are the signed
+nonce" rests on the spec's denotation relation, not on Python slot
+arithmetic. Since no ASP produces a `nonce_evt` type, every nonce in a
+package is initial evidence, and with pinned shapes each position is one
+nonce; there is no second occurrence to reconcile. A third package
+convention would get a third shape and lemma; the general slot-labelling
+walk stays available as a later upgrade, and would then also replace the
+Python span layout with a verified one.
+
+### Uses of extraction
+
+Three, all "turn a signed package into a ledger key". Everything else works
+from keys the ledger already holds.
+
+1. **Key derivation at publish.** `publish` runs `NonceOf` on the package in
+   the bundle dir and uses the returned bytes as the record key: every path
+   that ends in a push (`measure`, `provision`, `attest`, `publish` of a
+   bundle measured elsewhere). For an appraisal bundle the same call
+   returns the appraiser's own nonce, which keys the appraisal record. The
+   shape refusal is the "signed and nonced" layout check.
+2. **Judged key when the judged is not yet a record.** The appraiser fills
+   `nonce_args` before it runs: id 1 the judged key, id 2 the nonce it just
+   drew. When the judged is a bid the key comes from the ledger. When it is
+   a bundle dir (`appraise <bundle-dir>`, `attest --no-publish`, both still
+   deferred) the key is extracted from that local package.
+3. **Audit on merge.** `pull` and `push` replay the source's records through
+   `check_bundle`. For each measurement record the receiving ledger reruns
+   `NonceOf` on the pushed package and refuses a record whose key differs.
+   For each appraisal record it does the same for the appraisal key, then
+   checks that the archived session's `nonce_args` is exactly
+   `{1: judged record key, 2: appraisal key}`, both keys as it derived them
+   itself. Missing, extra or different entries are refused. `TypeCheck`
+   runs alongside: `typeof` emits the `check_nonce` args from the context,
+   so a package whose args disagree with its archived session fails the
+   type check. Together these turn the pushed `check_nonce` verdict into a
+   claim checked against keys the auditor computed.
+
+Not used by: the appraisal run itself (the ledger drew the nonce and holds
+the judged key), `bless`, `show`, `backup`, the post-merge local appraisal
+(its judged key is the record key use 3 just verified), and
+`measure --no-publish` (the key is computed at publish). Comparing the
+archived request's initial nonce to the extracted slot would add nothing to
+the key definition, which is the signed bytes; left out.
+
+Still needed, and not nonce-specific: **the session is the one signed
+over.** The appraiser's `prov:input:session` slot is the canonical digest of
+its session. The ledger does not yet compare that slot to the archived
+session's digest; this design needs that check (and so does section 13's
+"archived term is the one that ran"). Recompute the four `prov:input`
+digests from the archived manifest, session, term and evidence and compare
+to the signed slots, at publish and on merge.
 
 ### Changes outside cvm-ledger
 
 | Repo | Change |
 |---|---|
-| copland-spec | `GlobalContext.nonce_args` and its codec; `appr_procedure'` and the event list look up the args; `tc_appr_nonce` takes the lookup as a premise and its hard-coded `check_nonce` type becomes `EXTEND 1` (still fixed, not client-chosen); the five inversion sites and the decision procedure follow. `Appraisal.v` is unchanged. |
-| cvm | one line in `invoke_APPR'`: look up, then `invoke_ASP` with the found args. `cvm_evidence_type` holds since `eval` reads the same context. |
-| copland-evidence-tools | the codec via the spec; `NonceOf`. |
+| copland-spec | `GlobalContext.nonce_args` and its codec; `appr_procedure'` and the event list look up the args; `tc_appr_nonce` takes the lookup as a premise and its hard-coded `check_nonce` type is `EXTEND 1` (landed, `4c0eef9`). `CPY` restored: `ASP` constructor, identity `eval`, `tc_cpy`, events, JSON codec. `Nonce_Extract.v`: `nonce_slot` and the two shape lemmas. |
+| cvm | `invoke_APPR'` looks up the args (landed, `d5a8e94`). `CPY` in ASP dispatch, evidence unchanged. |
+| copland-evidence-tools | the codecs via the spec; `NonceOf`. |
 | copland-manifest-tools | nothing; it already adds `check_nonce` for a nonce. |
-| asp-libs | `check_nonce` and `nonce_hold` in the `ledger-asps` set. |
-| cvm-ledger | request shapes, `nonce_args` construction, key by extraction, the three audit checks, `prov:input` digest check, fixtures re-recorded. |
+| asp-libs | `check_nonce` in the `ledger-asps` set. |
+| cvm-ledger | request shapes, `nonce_args` construction, key by extraction, the merge audit, `prov:input` digest check, fixtures re-recorded. |
 
 ### typeof versus eval: settled
 
@@ -740,21 +790,18 @@ discipline, and it is not enforced by the CVM. Two consequences for the
 ledger. Every phrase the ledger writes must type-check, enforced by the
 ledger's own pre-run `check_term_typed`, which stays. And the measurement
 phrase is shaped so the nonce reaches no measurement ASP (above): with
-the nonce held on `nonce_hold`'s side and `prov M` on the empty side,
-HAMR's `bseq both_paths` chains of InNone ASPs type exactly as they do
-today.
+the nonce held on `cpy`'s side and `prov M` on the empty side, HAMR's
+`bseq both_paths` chains of InNone ASPs type exactly as they do today.
 `tc_extend_in_none` is not relaxed and no session declares a measurement
 ASP InAll. The `typeof`-implies-`eval` soundness theorem remains a
 nice-to-have, not asked for.
 
 ### Order
 
-copland-spec (`nonce_args`, `tc_appr_nonce` to EXTEND 1), cvm, evidence-tools
-`NonceOf`, asp-libs `check_nonce` and `nonce_hold`, then the ledger in one
-change with every fixture re-recorded.
-
-Landed locally 2026-12-16 (unpushed): copland-spec `4c0eef9` and cvm
-`d5a8e94`. The session JSON key is `Nonce_Args`; a session without it reads as
-an empty map, so APPR over a nonce is ill-typed until the requester fills it.
-APPR over `nonce_evt 1` was confirmed with TypeCheck to type only when
-`Nonce_Args` holds id 1 and `check_nonce` is `EXTEND 1`.
+copland-spec `nonce_args` and cvm lookup (landed 2026-12-16, unpushed:
+`4c0eef9`, `d5a8e94`; the session key is `Nonce_Args`, absent reads as an
+empty map, and APPR over `nonce_evt 1` was confirmed with `TypeCheck` to
+type only when the map holds id 1 and `check_nonce` is `EXTEND 1`); then
+`CPY` in copland-spec and cvm; `NonceOf` for the `cpy` shapes only;
+asp-libs `check_nonce`; then the ledger in one change with every fixture
+re-recorded.
