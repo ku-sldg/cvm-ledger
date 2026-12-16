@@ -697,7 +697,7 @@ freshness result.
 
 ### Extraction
 
-`NonceOf` is a copland-evidence-tools action, the verified replacement for
+`NonceSlot` is a copland-evidence-tools action, the verified replacement for
 the nonce-finding half of `describe_package`. It takes the archived session
 and the package (EvidenceT with RawEv), merges the prov fragment into the
 context as the CVM did at intake, and returns the bytes in the convention
@@ -733,7 +733,7 @@ Python span layout with a verified one.
 Three, all "turn a signed package into a ledger key". Everything else works
 from keys the ledger already holds.
 
-1. **Key derivation at publish.** `publish` runs `NonceOf` on the package in
+1. **Key derivation at publish.** `publish` runs `NonceSlot` on the package in
    the bundle dir and uses the returned bytes as the record key: every path
    that ends in a push (`measure`, `provision`, `attest`, `publish` of a
    bundle measured elsewhere). For an appraisal bundle the same call
@@ -746,7 +746,7 @@ from keys the ledger already holds.
    deferred) the key is extracted from that local package.
 3. **Audit on merge.** `pull` and `push` replay the source's records through
    `check_bundle`. For each measurement record the receiving ledger reruns
-   `NonceOf` on the pushed package and refuses a record whose key differs.
+   `NonceSlot` on the pushed package and refuses a record whose key differs.
    For each appraisal record it does the same for the appraisal key, then
    checks that the archived session's `nonce_args` is exactly
    `{1: judged record key, 2: appraisal key}`, both keys as it derived them
@@ -777,7 +777,7 @@ to the signed slots, at publish and on merge.
 |---|---|
 | copland-spec | `GlobalContext.nonce_args` and its codec; `appr_procedure'` and the event list look up the args; `tc_appr_nonce` takes the lookup as a premise and its hard-coded `check_nonce` type is `EXTEND 1` (landed, `4c0eef9`). `CPY` restored: `ASP` constructor, identity `eval`, `tc_cpy`, events, JSON codec. `Nonce_Extract.v`: `nonce_slot` and the two shape lemmas. |
 | cvm | `invoke_APPR'` looks up the args (landed, `d5a8e94`). `CPY` in ASP dispatch, evidence unchanged. |
-| copland-evidence-tools | the codecs via the spec; `NonceOf`. |
+| copland-evidence-tools | the codecs via the spec; `NonceSlot`. |
 | copland-manifest-tools | nothing; it already adds `check_nonce` for a nonce. |
 | asp-libs | `check_nonce` in the `ledger-asps` set. |
 | cvm-ledger | request shapes, `nonce_args` construction, key by extraction, the merge audit, `prov:input` digest check, fixtures re-recorded. |
@@ -807,5 +807,5 @@ unpushed: `229a002`, `275595e`, `c05132c`; JSON `"ASP_CONSTRUCTOR": "CPY"`,
 `events_size` 0, no trace event, no manifest entry; the measurement term
 above was confirmed with `TypeCheck` to type to
 `sig (split (nonce_evt 1) (prov-stack … hashfile))`, the naive term
-refused); then `NonceOf` for the `cpy` shapes only; asp-libs `check_nonce`;
+refused); then `NonceSlot` for the `cpy` shapes only; asp-libs `check_nonce`;
 then the ledger in one change with every fixture re-recorded.
