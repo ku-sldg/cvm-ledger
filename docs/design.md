@@ -807,5 +807,10 @@ unpushed: `229a002`, `275595e`, `c05132c`; JSON `"ASP_CONSTRUCTOR": "CPY"`,
 `events_size` 0, no trace event, no manifest entry; the measurement term
 above was confirmed with `TypeCheck` to type to
 `sig (split (nonce_evt 1) (prov-stack … hashfile))`, the naive term
-refused); then `NonceSlot` for the `cpy` shapes only; asp-libs `check_nonce`;
-then the ledger in one change with every fixture re-recorded.
+refused); `NonceSlot` (landed 2026-12-16, unpushed: copland-spec `a926bd5`
+`theories/Nonce_Extract.v` with `nonce_slot`, `measurement_nonce_slot`,
+`appraisal_nonce_slot` and `nonce_slot_sound`; copland-evidence-tools
+`7516a08`, request `{ACTION: "NonceSlot", ATTESTATION_SESSION, EVIDENCE}`,
+payload `{ "id": n, "value": { "RawEv": [bytes] } }`, cram tests for both
+shapes and both refusals); then asp-libs `check_nonce`; then the ledger in
+one change with every fixture re-recorded.
