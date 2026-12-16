@@ -8,7 +8,9 @@ import secrets
 import pytest
 from pydantic import ValidationError
 
+from cvm_ledger.common import NONCE_EVT
 from cvm_ledger.config import load_appraiser_id
+from cvm_ledger.copland import nonce_evt
 from cvm_ledger.ledger import (
     AlreadyPublishedError,
     NonceReuseError,
@@ -28,12 +30,10 @@ from cvm_ledger.ledger import (
     LedgerIntegrityError,
     LedgerRecord,
     Location,
-    NonceInfo,
     SignatureInfo,
     SlotRef,
     Verdict,
     canonical_json,
-    derive_bid,
     describe_package,
     key_for,
     parse_record,
@@ -63,7 +63,7 @@ def _types(**kw):
     for name, (fwd, n) in kw.items():
         body = {"FWD": fwd, "_BODY": n}
         if fwd == "EXTEND":
-            body["EvInSig"] = "ALL" if name.startswith("sig") else "NONE"
+            body["EvInSig"] = "NONE" if name == "hashfile" else "ALL"
         out[name] = {"FWD": body, "ATTRS": []}
     return out
 
@@ -71,10 +71,9 @@ def _types(**kw):
 SESSION = {
     "Session_Plc": "P0", "Plc_Mapping": {}, "PubKey_Mapping": {},
     "Session_Context": {
-        "ASP_Types": _types(generate_nonce=("EXTEND", 1), hashfile=("EXTEND", 1),
-                            sig=("EXTEND", 1), nonce_appr=("REPLACE", 1),
+        "ASP_Types": _types(check_nonce=("EXTEND", 1), hashfile=("EXTEND", 1), sig=("EXTEND", 1),
                             goldenbytes_appr=("REPLACE", 1), sig_appr=("REPLACE", 1)),
-        "ASP_Comps": {"generate_nonce": "nonce_appr", "hashfile": "goldenbytes_appr", "sig": "sig_appr"},
+        "ASP_Comps": {"hashfile": "goldenbytes_appr", "sig": "sig_appr"},
     },
 }
 
@@ -84,24 +83,9 @@ HASH_B = hashlib.sha256(b"file b").digest()
 SIG = b"\x01" * 256
 
 
-def raw_package(with_sig=True, with_nonce=True):
-    """lseq (generate_nonce) (lseq (bseq hashfile hashfile) sig): the nonce is copied into both branches."""
-    base = _asp_evt("generate_nonce", {"asp_targid": "nonce_targ", "bytes": 32}) \
-        if with_nonce else {"EvidenceT_CONSTRUCTOR": "mt_evt"}
-    meas = _split(_asp_evt("hashfile", {"asp_targid": "a_targ", "filepath": "/a"}, base),
-                  _asp_evt("hashfile", {"asp_targid": "b_targ", "filepath": "/b"}, base))
-    raw = [HASH_A] + ([NONCE] if with_nonce else []) + [HASH_B] + ([NONCE] if with_nonce else [])
-    et = meas
-    if with_sig:
-        et = _asp_evt("sig", {}, meas)
-        raw = [SIG] + raw
-    return [{"RawEv": [_b64(b) for b in raw]}, et]
-
-
 def linear_package():
-    """lseq (generate_nonce) (lseq hashfile sig): RawEv = [sig, hash_a, nonce]."""
-    et = _asp_evt("sig", {}, _asp_evt("hashfile", {"asp_targid": "a_targ"},
-                                      _asp_evt("generate_nonce", {"asp_targid": "nonce_targ"})))
+    """lseq hashfile sig over nonce_evt 1: RawEv = [sig, hash_a, nonce]."""
+    et = _asp_evt("sig", {}, _asp_evt("hashfile", {"asp_targid": "a_targ"}, nonce_evt(1)))
     return [{"RawEv": [_b64(SIG), _b64(HASH_A), _b64(NONCE)]}, et]
 
 
@@ -133,17 +117,13 @@ def test_unknown_kind_parses_as_generic_record():
 # ── bundle records ───────────────────────────────────────────────────────────
 
 
-def _nonce_info(nonce: bytes) -> NonceInfo:
-    return NonceInfo(asp="generate_nonce", b64=_b64(nonce))
-
-
 def _blob(sha: str = "b" * 64, local: str = "blobs/p.response.json.gz") -> BlobRef:
     return BlobRef(blob_sha256=sha, blob_bytes=10, locations=[Location(store="local", path=local)])
 
 
 def _measurement_bundle(nonce_bytes: bytes = NONCE, protocol: str = "proto", **kw) -> BundleRecord:
-    fields = dict(bid=sha256_hex(nonce_bytes), role="measurement", protocol_id=protocol, response_sha256="r" * 64,
-                  blob=_blob(), rawev_count=3, rawev_sha256="h" * 64, nonce=_nonce_info(nonce_bytes),
+    fields = dict(bid=nonce_bytes.hex(), role="measurement", protocol_id=protocol, response_sha256="r" * 64,
+                  blob=_blob(), rawev_count=3, rawev_sha256="h" * 64,
                   signature=SignatureInfo(asp="sig"), appraiser_id="ap-1")
     fields.update(kw)
     return BundleRecord(**fields)
@@ -151,9 +131,9 @@ def _measurement_bundle(nonce_bytes: bytes = NONCE, protocol: str = "proto", **k
 
 def _appraisal_bundle(of: BundleRecord, nonce_bytes: bytes = None, passed: bool = True, **kw) -> BundleRecord:
     nonce = nonce_bytes or secrets.token_bytes(32)
-    fields = dict(bid=sha256_hex(nonce), role="appraisal", protocol_id=of.protocol_id, response_sha256="q" * 64,
+    fields = dict(bid=nonce.hex(), role="appraisal", protocol_id=of.protocol_id, response_sha256="q" * 64,
                   blob=_blob("c" * 64, "blobs/p.appraisal.json.gz"), rawev_count=5, rawev_sha256="g" * 64,
-                  nonce=_nonce_info(nonce), signature=SignatureInfo(asp="sig"),
+                  signature=SignatureInfo(asp="sig"),
                   inputs=[InputRef(bid=of.bid, binding_hash=of.rawev_sha256)],
                   verdict=Verdict(passed=passed, components_total=2),
                   golden_provenance=[GoldenProvenance(source="bundle", ref=f"bundle/{of.bid}", targets=["*"])],
@@ -162,13 +142,12 @@ def _appraisal_bundle(of: BundleRecord, nonce_bytes: bytes = None, passed: bool 
     return BundleRecord(**fields)
 
 
-def test_bundle_id_is_the_sha256_of_its_nonce():
+def test_bundle_id_is_the_hex_of_its_nonce():
     m = _measurement_bundle()
-    assert m.bid == sha256_hex(NONCE)
-    with pytest.raises(ValidationError, match="sha256 of the nonce"):
-        _measurement_bundle(bid="00" * 32)
-    with pytest.raises(ValidationError):  # every bundle has a nonce
-        _measurement_bundle(nonce=None)
+    assert m.bid == NONCE.hex() and len(m.bid) == 64
+    for bad in ("00" * 16, "zz" * 32, sha256_hex(NONCE).upper()):
+        with pytest.raises(ValidationError, match="hex of a 32-byte nonce"):
+            _measurement_bundle(bid=bad)
 
 
 def test_role_invariants():
@@ -213,18 +192,30 @@ def test_keys_follow_the_plan():
 
 def test_slot_layout_follows_extend_prepend_and_split_order():
     spans = slot_layout(linear_package()[1], SESSION)
-    assert [(s.asp, s.start, s.count) for s in spans] == [("sig", 0, 1), ("hashfile", 1, 1), ("generate_nonce", 2, 1)]
+    assert [(s.asp, s.start, s.count) for s in spans] == [("sig", 0, 1), ("hashfile", 1, 1), (NONCE_EVT, 2, 1)]
+    assert spans[2].nonce_id == 1
 
 
-def test_describe_package_derives_bid_from_the_nonce_slot_and_finds_the_signature():
+def test_slot_layout_of_check_nonce_keeps_the_judged_nonce():
+    """`check_nonce` is an EXTEND companion over a nonce: its verdict, then
+    the nonce it judged, as the appraisal of `split (nonce_evt 2) judged`
+    lays out (the spec wraps the judged nonce in the split's path)."""
+    judged = _asp_evt("sig", {}, _asp_evt("hashfile", {"asp_targid": "a"}, nonce_evt(1)))
+    path = {"EvidenceT_CONSTRUCTOR": "left_evt", "EvidenceT_BODY": _split(nonce_evt(2), judged)}
+    et = _split(_asp_evt("check_nonce", {"golden_b64": _b64(NONCE), "asp_targid": "nonce_2"}, path),
+                _asp_evt("check_nonce", {"asp_targid": "nonce_1"}, nonce_evt(1)))
+    spans = slot_layout(et, SESSION)
+    assert [(s.asp, s.start, s.count, s.companion, s.retained, s.nonce_id) for s in spans] == [
+        ("check_nonce", 0, 1, True, False, None), (NONCE_EVT, 1, 1, False, True, 2),
+        ("check_nonce", 2, 1, True, False, None), (NONCE_EVT, 3, 1, False, True, 1)]
+
+
+def test_describe_package_lays_out_hashes_and_finds_the_signature_but_not_the_key():
     pkg = linear_package()
     desc = describe_package(pkg, SESSION)
-    assert desc.rawev_count == 3
-    assert desc.nonce == SlotRef(slot=2, asp="generate_nonce", asp_targid="nonce_targ")
-    assert desc.bid == sha256_hex(NONCE) == derive_bid(pkg, SESSION)
-    assert desc.nonce_b64 == _b64(NONCE)
+    assert desc.rawev_count == 3 and desc.bid is None and desc.nonce_id is None  # the key is the verified extractor's
     assert desc.signature_ref == SlotRef(slot=0, asp="sig") and desc.signature == SignatureInfo(asp="sig")
-    for model in (NonceInfo, SignatureInfo, InputRef):  # positions are reading tools only
+    for model in (SignatureInfo, InputRef):  # positions are reading tools only
         assert not {f for f in model.model_fields if "slot" in f or f == "asp_targid"}, model
     assert desc.rawev_sha256 == sha256_hex(SIG + HASH_A + NONCE)  # == hashevidence
     assert desc.response_sha256 == sha256_hex(canonical_json(pkg))
@@ -233,7 +224,7 @@ def test_describe_package_derives_bid_from_the_nonce_slot_and_finds_the_signatur
 def test_slots_by_target_gives_the_goldens_a_reference_supplies():
     pkg = linear_package()
     desc = describe_package(pkg, SESSION)
-    assert desc.slots_by_target(pkg[0]["RawEv"]) == {"a_targ": _b64(HASH_A), "nonce_targ": _b64(NONCE)}
+    assert desc.slots_by_target(pkg[0]["RawEv"]) == {"a_targ": _b64(HASH_A)}  # a nonce slot is never a golden
     # prov events are keyed by slot name; the unlabelled signature is skipped
     et = _asp_evt("prov:asp", {"asp": "hashfile"}, _asp_evt("sig", {}, _asp_evt("hashfile", {"asp_targid": "a_targ"})))
     pkg = [{"RawEv": [_b64(b"\x02" * 32), _b64(SIG), _b64(HASH_A)]}, et]
@@ -245,22 +236,13 @@ def test_slots_by_target_gives_the_goldens_a_reference_supplies():
     assert desc.slots_by_target([_b64(b"")]) == {}
 
 
-def test_describe_reports_what_is_present_and_derive_bid_needs_the_nonce():
+def test_describe_reports_what_is_present():
     et = _asp_evt("sig", {}, _asp_evt("hashfile", {"asp_targid": "a"}))
     d = describe_package([{"RawEv": [_b64(SIG), _b64(HASH_A)]}, et], SESSION)
-    assert d.signature == SignatureInfo(asp="sig") and d.bid is None and d.nonce is None
-    et = _asp_evt("hashfile", {"asp_targid": "a"}, _asp_evt("generate_nonce", {"asp_targid": "nonce_targ"}))
+    assert d.signature == SignatureInfo(asp="sig")
+    et = _asp_evt("hashfile", {"asp_targid": "a"}, nonce_evt(1))
     d = describe_package([{"RawEv": [_b64(HASH_A), _b64(NONCE)]}, et], SESSION)
-    assert d.signature is None and d.bid == sha256_hex(NONCE)
-    with pytest.raises(EvidenceLayoutError, match="no generate_nonce"):
-        derive_bid([{"RawEv": [_b64(HASH_A)]}, _asp_evt("hashfile", {})], SESSION)
-
-
-def test_split_duplicates_nonce_under_both_branches_is_flagged():
-    """`lseq generate_nonce (bseq both_paths ...)` copies the nonce into every
-    branch; the measurement term uses `bseq left_path generate_nonce M`."""
-    with pytest.raises(EvidenceLayoutError, match="2 nonce events"):
-        describe_package(raw_package(), SESSION)
+    assert d.signature is None and [s.asp for s in d.spans] == ["hashfile", NONCE_EVT]
 
 
 def test_layout_must_account_for_every_slot():
@@ -276,7 +258,7 @@ def test_replace_events_consume_their_subtree():
         _asp_evt("goldenbytes_appr", {"asp_targid": "a_targ"}, _asp_evt("hashfile", {})))
     d = describe_package([{"RawEv": [_b64(b""), _b64(b"")]}, appraised], SESSION)
     assert [s.asp for s in d.spans] == ["sig_appr", "goldenbytes_appr"]
-    assert d.signature is None and d.bid is None
+    assert d.signature is None
 
 
 def test_unknown_asp_type_is_a_layout_error():
@@ -302,7 +284,7 @@ def test_commit_bundles_round_trip_pointers_and_duplicate_refusal(tmp_path):
     assert len(led) == 1
     m2 = _measurement_bundle(secrets.token_bytes(32))
     with pytest.raises(DuplicateNonceError):  # a reused appraiser nonce
-        led.commit_bundles([m2, _appraisal_bundle(m2, base64.b64decode(a.nonce.b64))])
+        led.commit_bundles([m2, _appraisal_bundle(m2, bytes.fromhex(a.bid))])
     assert len(led) == 1
 
 

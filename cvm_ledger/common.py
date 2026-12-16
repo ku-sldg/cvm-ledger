@@ -9,10 +9,19 @@ from typing import Any, Dict, Literal
 
 GENESIS = "0" * 64
 
-NONCE_ASP = "generate_nonce"
-NONCE_TARGID = "nonce_targ"
-APPRAISER_NONCE_TARGID = "appraiser_nonce_targ"
 SIG_ASPS = ("sig", "sig_tpm")
+
+# Nonce ids are static labels fixed by the request shapes (design.md §14):
+# a measurement runs over `nonce_evt 1`, an appraisal adds `nonce_evt 2`.
+NONCE_BYTES = 32
+MEASUREMENT_NONCE_ID = 1
+APPRAISAL_NONCE_ID = 2
+CHECK_NONCE_ASP = "check_nonce"
+NONCE_EVT = "<nonce_evt>"  # the layout's label for a nonce slot
+
+
+def nonce_targid(nonce_id: int) -> str:
+    return f"nonce_{nonce_id}"
 
 
 def canonical_json(obj: Any) -> bytes:

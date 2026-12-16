@@ -39,8 +39,8 @@ refuses; `--no-backup` skips the step explicitly. `backup` runs the same
 replay on its own. One backup repository per host.
 
 A merged record must describe its package: the receiving ledger lays the
-archived package out and refuses a record whose nonce, bid, hashes,
-signature or role disagree, recomputes the package's evidence type from its
+archived package out and refuses a record whose hashes, signature or role
+disagree, re-extracts its key (the nonce) with the verified `NonceSlot`, recomputes the package's evidence type from its
 archived term and input evidence with copland-evidence-tools' `TypeCheck`
 and refuses a package whose type differs, and re-reads a pushed appraisal's
 verdict with its own summarizer. The type check also runs at publish on the

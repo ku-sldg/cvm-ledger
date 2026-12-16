@@ -69,14 +69,14 @@ def test_backup_refuses_without_a_target_or_when_it_is_the_ledger_itself(tmp_pat
         backup(a, cfg.model_copy(update={"backup": cfg.ledger_dir}))
 
 
-def test_backup_fails_closed_when_the_replay_stops(tmp_path, proto):
+def test_backup_fails_closed_when_the_replay_stops(tmp_path, proto, monkeypatch):
     """A backup that already holds a different package under one of our bids cannot be complete."""
-    import secrets
-    nonce = secrets.token_bytes(32)
+    monkeypatch.setattr("cvm_ledger.runs.draw_nonce", lambda: bytes(range(32)))
     cfg, a = site(tmp_path, "a")
-    publish_measurement(run_measurement(SynthClient(TARGETS, fixed_nonce=nonce), proto, FakeSummarizer()), a, cfg, FakeSummarizer())
+    publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), a, cfg, FakeSummarizer())
     cfg_b, b = site(tmp_path, "b")
-    publish_measurement(run_measurement(SynthClient(TARGETS, fixed_nonce=nonce, drift={"a_targ"}), proto, FakeSummarizer()), b, cfg_b, FakeSummarizer())
+    publish_measurement(run_measurement(SynthClient(TARGETS, drift={"a_targ"}), proto, FakeSummarizer()), b, cfg_b, FakeSummarizer())
+    monkeypatch.undo()
     with pytest.raises(BackupError, match="incomplete.*nonce source"):
         backup(a, cfg.model_copy(update={"backup": cfg_b.ledger_dir}))
 

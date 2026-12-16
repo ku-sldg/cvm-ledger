@@ -102,3 +102,12 @@ commit `eebfc89` on `feature/prov`) so evidence-tools and the CVM share it.
    `tc_appr_nonce` changes to `EXTEND 1`. The type stays fixed by the spec;
    clients do not specify a custom evidence type for a built-in appraisal
    ASP. This agrees with the CVM's `well_formed_context`.
+
+## Found 2026-12-16, landing the ledger change
+
+3. **ASP_ARGS equality is structural.** Typing `check_nonce` over a nonce
+   compares the event's args with `check_nonce_params (nonce_args G ![ n ])`
+   as JSON objects, so two sessions equal modulo key order type a package
+   differently. cvm-ledger sends sessions in canonical key order to stay in
+   step with what it archives; the type system could instead compare
+   `JSON_canonicalize` of both sides.

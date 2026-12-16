@@ -23,12 +23,12 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from pydantic import BaseModel
 
-from .common import APPRAISER_NONCE_TARGID, AlreadyPublishedError, DuplicateNonceError, EvidenceLayoutError, LedgerError, NonceReuseError, canonical_json
+from .common import APPRAISAL_NONCE_ID, MEASUREMENT_NONCE_ID, AlreadyPublishedError, DuplicateNonceError, EvidenceLayoutError, LedgerError, NonceReuseError, canonical_json
 from .config import LedgerConfig
 from .cvm import CvmClient
 from .ledger import (BlessingRecord, BlobRef, BundleRecord, EvidenceLayoutError as _ELE, FileLedger, JudgedByRecord, Ledger,
                      NonceReuseRecord, describe_package, key_for)
-from .summarizer import Summarizer, overall, check_evidence_type
+from .summarizer import Summarizer, overall, check_evidence_type, nonce_key
 
 Include = Callable[[str, Any], bool]
 
@@ -106,8 +106,9 @@ Lookup = Callable[[str], Optional[BundleRecord]]
 
 def check_bundle(rec: BundleRecord, ledger: Ledger, lookup: Lookup, summarizer: Optional[Summarizer] = None) -> None:
     """Refuse a record whose archived package does not give its fields. With a
-    summarizer, a pushed appraisal's verdict is re-read rather than believed."""
-    from .appraise import appraisal_branch
+    summarizer, the key is re-extracted, the type recomputed and a pushed
+    appraisal's verdict re-read rather than believed."""
+    from .appraise import appraisal_branch, check_appraisal_inputs
 
     def bad(what: str) -> LedgerError:
         return LedgerError(f"bundle {rec.bid[:16]}… does not describe its package: {what}")
@@ -117,26 +118,26 @@ def check_bundle(rec: BundleRecord, ledger: Ledger, lookup: Lookup, summarizer: 
     if payload is None or not isinstance(session, dict):
         raise bad("package or session not in the blob store")
     try:
-        targid = APPRAISER_NONCE_TARGID if rec.role == "appraisal" else None
-        desc = describe_package(payload, session, **({"nonce_targid": targid} if targid else {}))
+        desc = describe_package(payload, session)
     except _ELE as e:
         raise bad(str(e)) from e
     if desc.span_for("hashevidence") is not None and rec.role != "appraisal":
         raise bad("an appraisal package recorded as a measurement")
     if desc.span_for("hashevidence") is None and rec.role == "appraisal":
         raise bad("no hashevidence span: not an appraisal package")
-    for name, got, want in (("bid", desc.bid, rec.bid), ("nonce", desc.nonce_b64, rec.nonce.b64),
-                            ("nonce asp", desc.nonce.asp if desc.nonce else None, rec.nonce.asp),
-                            ("rawev_sha256", desc.rawev_sha256, rec.rawev_sha256), ("rawev_count", desc.rawev_count, rec.rawev_count),
+    for name, got, want in (("rawev_sha256", desc.rawev_sha256, rec.rawev_sha256), ("rawev_count", desc.rawev_count, rec.rawev_count),
                             ("response_sha256", desc.response_sha256, rec.response_sha256), ("signature", desc.signature, rec.signature)):
         if got != want:
             raise bad(f"{name} is {got!r} in the package, {want!r} on the record")
-    if summarizer is not None:  # the type is a function of the archived term and input evidence
-        term, evidence = ledger.blobs.request_input(rec, "term"), ledger.blobs.request_input(rec, "evidence")
-        if term is None or evidence is None:
-            raise bad("term or input evidence not in the blob store")
+    term, evidence = ledger.blobs.request_input(rec, "term"), ledger.blobs.request_input(rec, "evidence")
+    if term is None or evidence is None:
+        raise bad("term or input evidence not in the blob store")
+    if summarizer is not None:  # the type is a function of the archived term and input evidence; the key is in the package
         try:
             check_evidence_type(payload, term, evidence, session, summarizer)
+            nonce_id = APPRAISAL_NONCE_ID if rec.role == "appraisal" else MEASUREMENT_NONCE_ID
+            if nonce_key(payload, session, summarizer, nonce_id) != rec.bid:
+                raise LedgerError("bid is not the nonce the package carries")
         except LedgerError as e:
             raise bad(str(e)) from e
     if rec.role != "appraisal":
@@ -144,9 +145,13 @@ def check_bundle(rec: BundleRecord, ledger: Ledger, lookup: Lookup, summarizer: 
     judged = lookup(rec.inputs[0].bid)
     if judged is None or judged.role != "measurement":
         raise bad(f"judged bundle {rec.inputs[0].bid[:16]}… is not a measurement in the ledger")
-    branch, binding = appraisal_branch(payload, session)
-    if binding != judged.rawev_sha256 or binding != rec.inputs[0].binding_hash:
-        raise bad("the hashevidence binding is not the judged bundle's rawev hash")
+    try:
+        branch, binding = appraisal_branch(payload, session)
+        check_appraisal_inputs(evidence, session, judged, bytes.fromhex(rec.bid), binding)
+    except LedgerError as e:
+        raise bad(str(e)) from e
+    if binding != rec.inputs[0].binding_hash:
+        raise bad("the recorded binding_hash is not the package's hashevidence slot")
     if summarizer is None:
         return
     comps = summarizer.summarize(branch, session)

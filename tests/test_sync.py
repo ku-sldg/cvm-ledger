@@ -1,7 +1,6 @@
 """push and pull between file ledgers over the synthetic CVM."""
 
 import json
-import secrets
 
 import pytest
 
@@ -94,12 +93,13 @@ def test_sync_stops_on_missing_dependencies_and_names_them(tmp_path, proto):
     assert rep.ok and rep.records_skipped == 2 and rep.records_written == 3 and len(c) == 4
 
 
-def test_a_nonce_reused_across_sites_is_an_incident_in_the_target(tmp_path, proto):
-    nonce = secrets.token_bytes(32)
+def test_a_nonce_reused_across_sites_is_an_incident_in_the_target(tmp_path, proto, monkeypatch):
+    monkeypatch.setattr("cvm_ledger.runs.draw_nonce", lambda: bytes(range(32)))
     cfg_a, a = site(tmp_path, "a", "ap-aaaaaaaa")
     cfg_b, b = site(tmp_path, "b", "ap-bbbbbbbb")
-    ma = publish_measurement(run_measurement(SynthClient(TARGETS, fixed_nonce=nonce), proto, FakeSummarizer()), a, cfg_a, FakeSummarizer())
-    mb = publish_measurement(run_measurement(SynthClient(TARGETS, fixed_nonce=nonce, drift={"a_targ"}), proto, FakeSummarizer()), b, cfg_b, FakeSummarizer())
+    ma = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), a, cfg_a, FakeSummarizer())
+    mb = publish_measurement(run_measurement(SynthClient(TARGETS, drift={"a_targ"}), proto, FakeSummarizer()), b, cfg_b, FakeSummarizer())
+    monkeypatch.undo()
     assert ma.bid == mb.bid and ma.rawev_sha256 != mb.rawev_sha256
     _cfg, c = site(tmp_path, "c")
     assert sync(a, c).ok
@@ -195,7 +195,7 @@ def test_check_bundle_refuses_a_record_that_does_not_describe_its_package(tmp_pa
         lie = m.model_copy(update={field: value})
         with pytest.raises(LedgerError, match=what):
             check_bundle(lie, a, lookup)
-    with pytest.raises(LedgerError, match="rawev hash"):  # pointed at the wrong measurement
+    with pytest.raises(LedgerError, match="not the bytes of the judged bundle"):  # pointed at the wrong measurement
         check_bundle(ap.model_copy(update={"inputs": [ap.inputs[0].model_copy(update={"bid": ref.bid})]}), a, lookup)
     passed_lie = ap.model_copy(update={"verdict": ap.verdict.model_copy(update={"passed": False})})
     check_bundle(passed_lie, a, lookup)  # without a summarizer the verdict is not read
@@ -226,7 +226,7 @@ def test_a_package_whose_type_is_not_its_terms_is_refused_at_publish_and_at_merg
     relabelled target is caught by the host's own run and by any merge."""
     from cvm_ledger.bundle_dir import Bundle
     from cvm_ledger.ledger import describe_package
-    from cvm_ledger.runs import ledger_protocol, measurement_record, measurement_request
+    from cvm_ledger.runs import issued_nonce, ledger_protocol, measurement_record, measurement_request
 
     class Relabel(SynthClient):
         def run(self, manifest, request):
@@ -241,7 +241,9 @@ def test_a_package_whose_type_is_not_its_terms_is_refused_at_publish_and_at_merg
     lp = ledger_protocol(proto)
     request = measurement_request(lp)
     bundle = Bundle.of_run(proto.protocol_id, lp.manifest, request, Relabel(TARGETS).run(lp.manifest, request))
-    a.commit_bundles([measurement_record(bundle, describe_package(bundle.payload, bundle.session), a, cfg_a)])  # the site skips its own check
+    desc = describe_package(bundle.payload, bundle.session)  # the site skips its own check and keys by what it sent
+    desc.bid = issued_nonce(request).hex()
+    a.commit_bundles([measurement_record(bundle, desc, a, cfg_a)])
     cfg_b = LedgerConfig(ledger_dir=str(tmp_path / "b"), state_dir=str(tmp_path / "sb"), password="unused")
     b = FileLedger(cfg_b.ledger_dir)
     report = sync(a, b, ingest=Ingest(SynthClient(TARGETS), FakeSummarizer(), cfg_b))

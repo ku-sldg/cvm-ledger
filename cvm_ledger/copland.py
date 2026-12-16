@@ -23,6 +23,7 @@ protocol_loader.py, the reference integration for this CVM build.
 
 from __future__ import annotations
 
+import base64
 import copy
 from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple, Union
 
@@ -170,11 +171,21 @@ def empty_evidence() -> list:
     return [{"RawEv": []}, {"EvidenceT_CONSTRUCTOR": "mt_evt"}]
 
 
+def nonce_evt(nonce_id: int) -> dict:
+    return {"EvidenceT_CONSTRUCTOR": "nonce_evt", "EvidenceT_BODY": nonce_id}
+
+
+def nonce_evidence(nonce: bytes, nonce_id: int) -> list:
+    """Initial evidence of a run the requester keys: the nonce in `nonce_evt nonce_id`."""
+    return [{"RawEv": [base64.b64encode(nonce).decode()]}, nonce_evt(nonce_id)]
+
+
 class GlobalContext(BaseModel):
     # ASP_Types values keep the raw {"FWD": {...}, "ATTRS": [...]} shape; its
     # inner field names (e.g. "_BODY") are not stable across CVM builds.
     ASP_Types: Dict[ASP_ID, Any]
     ASP_Comps: Dict[ASP_ID, ASP_ID]
+    Nonce_Args: Optional[Dict[str, Dict[str, Any]]] = None  # check_nonce args per nonce id; absent = none
 
 
 class Attestation_Session(BaseModel):

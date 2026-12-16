@@ -38,7 +38,7 @@ cvm-ledger pull      <ledger> [--protocol <id>...]  (section 12)
 
 | Verb | Act | Ledger writes |
 |---|---|---|
-| `measure` | wrap the protocol's term as `lseq(prov(bseq(generate_nonce, M)), SIG)`, run the CVM, publish (section 14 replaces the nonce block with a requester nonce) | `bundle/<bid>` |
+| `measure` | draw a nonce, wrap the protocol's term as `lseq (bseq left_path cpy (prov M)) SIG` over `nonce_evt 1`, run the CVM, publish (section 14) | `bundle/<bid>` |
 | `publish` | publish a bundle-dir measured elsewhere; same package gives the same bid; a duplicate is refused | `bundle/<bid>`, or for an appraisal bundle-dir `bundle/<abid>` + `judged_by` |
 | `bless` | mark a bundle as the reference for its protocol | `blessing/<bid>` |
 | `appraise` | judge a bundle against the reference; print per-key verdicts | `bundle/<abid>`, `judged_by/<bid>/<abid>`, one transaction |
@@ -65,9 +65,10 @@ chain (section 12), else refuse. A forked chain or a reference with a
 `nonce_reuse` incident against it is refused. There is no auto-reference
 fallback.
 
-Signing: every bundle is signed and carries a nonce, by convention (decided
-2026-12-15; the earlier assurance levels, minimum and per-protocol
-exceptions are gone). The layout refuses a package without either, so no
+Signing: every bundle is signed and keyed by the nonce its request issued,
+by convention (decided 2026-12-15; the earlier assurance levels, minimum
+and per-protocol exceptions are gone). The layout refuses a package without
+a signature and the verified extractor one without the nonce slot, so no
 unsigned or un-nonced bundle reaches any ledger by publish or by merge. Which
 `sig` ASP signs is recorded as the verifying key's fingerprint
 (`committer_fp`). `committer_fp` and `appraiser_id` are labels that select
@@ -154,6 +155,10 @@ becomes `tool_version`; role is `measurement | appraisal`; `shape` and
 `provision` are removed; `mirror` and `restore` records are not written.
 Added 2026-12-15 (section 12): `blessing.supersedes`, a list of the bundle
 bids whose blessings this one replaces; and the `nonce_reuse` record.
+Changed 2026-12-16 (section 14): `bid` is the hex of the 32-byte nonce the
+request issued (was its sha256) and the bundle's `nonce` field is gone, the
+bid being the nonce; `inputs[].binding_hash` is the digest of the
+appraisal's nonce followed by the judged bundle's RawEv bytes.
 Removed 2026-12-15: the assurance levels, `exception_reason`, `freshness`
 and the mirror's `assurance` column; `signature` is required on every
 bundle. Fresh database; existing fixtures and recordings are re-recorded,
@@ -229,10 +234,16 @@ show      <abid2>           -> verdict and prov view
 
 ## 10. Deferred
 
-- Nonce redesign (section 14): requester-issued `nonce_evt`, nonce goldens
-  in `GlobalContext`, `check_nonce`, verified extraction. Design only.
-- Restoring `CPY` (an identity phrase) to Copland, so the nonce can sit
-  aside without the `nonce_hold` ASP and its slot (section 14).
+- *Done locally 2026-12-16:* the nonce redesign (section 14) and `CPY`,
+  across copland-spec, cvm, copland-manifest-tools, copland-evidence-tools,
+  asp-libs and this ledger.
+- A canonical-digest printer in the tooling, so the ledger can recompute
+  the four `prov:input` digests from the archived inputs and compare them
+  to the signed slots (section 14, "input digests"). The CVM digests
+  `to_string (JSON_canonicalize (to_JSON x))` of the *parsed* input, which
+  re-serializes defaults (`Nonce_Args: {}`), so Python's canonical JSON
+  does not reproduce it. Proposed: a `cvm` flag that prints the request's
+  `Prov_Static`.
 - Verdicts JSON shape: interim is the pydantic dump of `Verdict` and
   `ComponentResult`, marked unstable.
 - Unsigned judged bundles under `--no-publish`. Until decided,
@@ -483,9 +494,9 @@ management, not on the label.
   changed byte fails `sig_appr`. Rests on the signing key being held only by
   honest hosts.
 - **A merged record describes its package.** `describe_package` laid against
-  the archived session gives the nonce, bid, RawEv hash and count, response
-  hash, signature slot and role; each must equal the record's field, or the
-  merge stops naming the bundle. For an appraisal the `hashevidence` binding
+  the archived session gives the RawEv hash and count, response hash,
+  signature slot and role, and `NonceSlot` the bid; each must equal the
+  record's field, or the merge stops naming the bundle. For an appraisal the `hashevidence` binding
   must equal the judged bundle's RawEv hash, and the judged bundle must be a
   measurement in the target or the same source transaction. Rests on the
   blob store refusing bytes that do not hash as stated. Structural, not
@@ -503,8 +514,9 @@ management, not on the label.
 - **A ledger's verdicts are its own.** Every merged measurement is appraised
   by the receiving host's CVM against the receiving ledger's chain head,
   under the host's appraiser id, after the whole replay. `sig_appr` verifies
-  the signature, `nonce_appr` the nonce's shape, `goldenbytes_appr` every
-  measured and `prov` slot against the reference. A site's pushed appraisal
+  the signature, `check_nonce` both nonce slots against the session's
+  `Nonce_Args`, `goldenbytes_appr` every measured and `prov` slot against
+  the reference. A site's pushed appraisal
   sits beside it as that site's evidence. Skipped when the protocol has no
   reference, when the bundle is the head, and when this host already judged
   it. Rests on the receiving host being an honest CVM host.
@@ -566,8 +578,10 @@ management, not on the label.
   evidence, and the appraiser's nonce block sat after `APPR`. The CVM's
   `eval` has no such rule, so the CVM had run it. The term is now
   `lseq (bseq right_path (prov (asp generate_nonce)) (bseq both_paths (asp hashevidence) APPR)) SIG`:
-  the nonce block beside the appraisal on the empty path. The `eval` /
-  `typeof` disagreement is noted for copland-spec (section 10).
+  the nonce block beside the appraisal on the empty path (superseded by
+  section 14's `lseq (bseq both_paths (asp hashevidence) APPR) SIG` over
+  `split (nonce_evt 2) judged`). The `eval` / `typeof` disagreement is
+  noted for copland-spec (section 10).
   Since the CVM runs ill-typed terms, the ledger types the wrapped term
   before every measurement run (`check_term_typed`): an ill-typed protocol
   term is refused with its reason and no run is spent. HAMR's
@@ -818,4 +832,31 @@ shapes and both refusals); asp-libs `check_nonce` (landed 2026-12-16,
 unpushed: `73839f3`; args `golden_b64` required and `asp_targid` optional,
 verdict empty for pass, 32-byte length then byte equality, the all-zero test
 dropped as redundant with the compare; `generate_nonce` and `nonce_appr`
-deleted); then the ledger in one change with every fixture re-recorded.
+deleted); the ledger (landed 2026-12-16 in one change: `runs.draw_nonce`,
+`nonce_evidence`, `CPY`, `appraisal_evidence` / `appraisal_session` /
+`nonce_args`, `Summarizer.nonce_slot` and `nonce_key`, bid = nonce hex,
+`check_appraisal_inputs` shared by publish and merge, `check_nonce` a
+built-in companion in the layout, `NonceInfo` / `derive_bid` and the nonce
+half of `describe_package` gone; 96 tests green including the five
+real-CVM smoke tests; the repo holds no recorded ledgers, so nothing else
+was re-recorded).
+
+### Found while landing the ledger
+
+- **`input:evidence` is per-run.** The CVM's `prov:input evidence` digests
+  the request evidence, which now carries the nonce, so the reference's
+  value can never match. The ledger gives that one slot the judged
+  package's own value as its golden (`PER_RUN_INPUTS`; the CVM judges every
+  event) and leaves it out of `golden_provenance.targets`. Its real check,
+  the archived request's digest against the signed slot, waits on the
+  canonical-digest printer (section 10). The other three input digests
+  are still judged against the reference, as before.
+- **ASP args compare structurally.** The type checker inside `APPSUMM`
+  equates the package's `check_nonce` args with `check_nonce_params
+  (Nonce_Args ![ n ])` as JSON objects, key order included. The ledger
+  archives inputs in canonical key order, so a session sent in another
+  order makes the archived appraisal fail its merge-time summary. Sessions
+  are now sent in canonical order (`runs.canonical_order`), so the CVM
+  copies the args into the package in the order the archive holds. Noted
+  for Will: object equality in the type system should be modulo
+  canonicalization.

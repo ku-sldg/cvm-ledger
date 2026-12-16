@@ -1,5 +1,6 @@
 """measure, publish, bless, show over a synthetic CVM and a FileLedger."""
 
+import base64
 import json
 from pathlib import Path
 
@@ -10,12 +11,16 @@ from cvm_ledger.common import DuplicateNonceError, LedgerError
 from cvm_ledger.config import LedgerConfig
 from cvm_ledger.copland import bare_term, iter_aspc_bodies
 from cvm_ledger.cvm import ProtocolDir
+from cvm_ledger.copland import nonce_evt
 from cvm_ledger.ledger import FileLedger, sha256_hex
 from cvm_ledger.prov import bless, prov_view_of, show
+from cvm_ledger.summarizer import SummaryError
 from cvm_ledger.runs import (
+    CPY,
     LEDGER_ASPS,
     check_bare,
     fetch_package,
+    issued_nonce,
     ledger_protocol,
     measurement_term,
     publish_measurement,
@@ -61,12 +66,12 @@ def test_bare_term_strips_sig_appr_and_prov():
 def test_measurement_term_wraps_the_bare_term(proto):
     t = measurement_term(proto)
     assert t["TERM_CONSTRUCTOR"] == "lseq" and t["TERM_BODY"][1]["TERM_BODY"]["ASP_CONSTRUCTOR"] == "SIG"
-    inner = t["TERM_BODY"][0]
-    assert inner["TERM_CONSTRUCTOR"] == "prov"
-    split = inner["TERM_BODY"]
+    split = t["TERM_BODY"][0]
     assert split["TERM_CONSTRUCTOR"] == "bseq" and split["TERM_BODY"][0] == "left_path"
-    assert split["TERM_BODY"][1]["TERM_BODY"]["ASP_BODY"]["ASP_ID"] == "generate_nonce"
-    bodies = list(iter_aspc_bodies(split["TERM_BODY"][2]))
+    assert split["TERM_BODY"][1] == CPY  # the issued nonce passes through on the left
+    inner = split["TERM_BODY"][2]
+    assert inner["TERM_CONSTRUCTOR"] == "prov"
+    bodies = list(iter_aspc_bodies(inner["TERM_BODY"]))
     assert len(bodies) == len(TARGETS) and all(set(b) == {"ASP_ID", "ASP_ARGS"} for b in bodies)
     assert all("golden_b64" not in b["ASP_ARGS"] and b["ASP_ARGS"]["asp_targid"] for b in bodies)
 
@@ -81,13 +86,14 @@ def test_a_term_with_sig_or_appr_is_refused(tmp_path):
 
 def test_ledger_protocol_adds_the_ledger_asps_without_touching_the_dir(proto):
     lp = ledger_protocol(proto)
-    assert set(LEDGER_ASPS) <= set(lp.manifest["ASPS"]) and "generate_nonce" in lp.manifest["ASPS"]
+    assert set(LEDGER_ASPS) <= set(lp.manifest["ASPS"]) and "check_nonce" in lp.manifest["ASPS"]
     assert "prov:self" not in lp.manifest["ASPS"]
     comps = lp.session["Session_Context"]["ASP_Comps"]
-    assert comps["generate_nonce"] == "nonce_appr" and comps["prov:self"] == "goldenbytes_appr" and comps["hashfile"] == "goldenbytes_appr"
-    assert "generate_nonce" not in proto.session["Session_Context"]["ASP_Types"]
+    assert comps["prov:self"] == "goldenbytes_appr" and comps["hashfile"] == "goldenbytes_appr" and "check_nonce" not in comps
+    assert lp.session["Session_Context"]["ASP_Types"]["check_nonce"]["FWD"] == {"FWD": "EXTEND", "_BODY": 1, "EvInSig": "ALL"}
+    assert "check_nonce" not in proto.session["Session_Context"]["ASP_Types"]
     on_disk = json.loads((Path(proto.path) / "manifest.json").read_text())
-    assert "generate_nonce" not in on_disk["ASPS"]
+    assert "check_nonce" not in on_disk["ASPS"]
 
 
 # ── bundle directories ───────────────────────────────────────────────────────
@@ -133,8 +139,9 @@ def test_run_measurement_sends_the_wrapped_request_and_describes(proto):
     client = SynthClient(TARGETS)
     bundle = run_measurement(client, proto, FakeSummarizer())
     manifest, request = client.requests[0]
-    assert bundle.manifest == manifest and bundle.request == request and "generate_nonce" in manifest["ASPS"]
-    assert request["TERM"] == measurement_term(proto) and request["EVIDENCE"][1] == {"EvidenceT_CONSTRUCTOR": "mt_evt"}
+    assert bundle.manifest == manifest and bundle.request == request and "check_nonce" in manifest["ASPS"]
+    assert request["TERM"] == measurement_term(proto) and request["EVIDENCE"][1] == nonce_evt(1)
+    assert len(base64.b64decode(request["EVIDENCE"][0]["RawEv"][0])) == 32 and "Nonce_Args" not in request["ATTESTATION_SESSION"]["Session_Context"]
     assert request["ATTESTATION_SESSION"]["Session_Context"]["ASP_Comps"]["prov:asp"] == "goldenbytes_appr"
     assert bundle.meta.protocol_id == "l1a" and bundle.meta.role == "measurement" and bundle.path is None
 
@@ -143,7 +150,7 @@ def test_publish_measurement_archives_and_commits(proto, config, ledger):
     client = SynthClient(TARGETS)
     bundle = run_measurement(client, proto, FakeSummarizer())
     rec = publish_measurement(bundle, ledger, config, FakeSummarizer())
-    assert rec.bid == sha256_hex(client.nonces[0]) and rec.role == "measurement" and rec.protocol_id == "l1a"
+    assert rec.bid == issued_nonce(client.requests[0][1]).hex() and rec.role == "measurement" and rec.protocol_id == "l1a"
     assert rec.signature.asp == "sig"
     assert rec.appraiser_id == "ap-test" and rec.committer_fp == "" and rec.tool_version
     assert ledger.get(rec.bid) == rec and ledger.tx_of(f"bundle/{rec.bid}") == 1
@@ -194,23 +201,30 @@ def test_an_unsigned_package_never_publishes(proto, config, ledger):
     assert len(ledger) == 0
 
 
-def test_a_package_without_a_nonce_never_publishes(proto, config, ledger):
-    class NoNonce(SynthClient):
+def test_a_package_keyed_by_another_nonce_never_publishes(proto, config, ledger):
+    """The key is the nonce the request issued, read back out of the package
+    by the verified extractor: a CVM that answers with any other nonce, or
+    that keys the wrong slot, is refused."""
+    class OtherNonce(SynthClient):
         def run(self, manifest, request):
             resp = super().run(manifest, request)
-            et = resp["PAYLOAD"][1]
-            # drop the nonce branch: replace the split with its measured side
-            def strip(node):
-                if node.get("EvidenceT_CONSTRUCTOR") == "split_evt":
-                    return node["EvidenceT_BODY"][1]
-                if node.get("EvidenceT_CONSTRUCTOR") == "asp_evt":
-                    node["EvidenceT_BODY"][2] = strip(node["EvidenceT_BODY"][2])
-                return node
-            from helpers import FakeSummarizer, fill_rawev, synth_protocol_dir
-            resp["PAYLOAD"], _ = fill_rawev(strip(et), request["ATTESTATION_SESSION"])
+            resp["PAYLOAD"][0]["RawEv"][1] = base64.b64encode(bytes(32)).decode()  # slot 1 = nonce_evt 1 under sig
             return resp
-    with pytest.raises(LedgerError, match="no generate_nonce"):
-        run_measurement(NoNonce(TARGETS), proto, FakeSummarizer())
+    with pytest.raises(LedgerError, match="not the one its request issued"):
+        run_measurement(OtherNonce(TARGETS), proto, FakeSummarizer())
+
+    class WrongSlot(FakeSummarizer):
+        def nonce_slot(self, payload, session):
+            return 2, super().nonce_slot(payload, session)[1]
+    with pytest.raises(LedgerError, match="keyed by nonce_evt 2, not nonce_evt 1"):
+        run_measurement(SynthClient(TARGETS), proto, WrongSlot())
+
+    class NoSlot(FakeSummarizer):
+        def nonce_slot(self, payload, session):
+            raise SummaryError("nonce_slot refused the evidence: shape")
+    with pytest.raises(LedgerError, match="no nonce slot"):
+        run_measurement(SynthClient(TARGETS), proto, NoSlot())
+    assert len(ledger) == 0
 
 
 # ── bless and show ───────────────────────────────────────────────────────────
@@ -218,8 +232,7 @@ def test_a_package_without_a_nonce_never_publishes(proto, config, ledger):
 
 def test_bless_needs_a_measurement_with_provenance(proto, config, ledger):
     r1 = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), ledger, config, FakeSummarizer())
-    assert prov_view_of(ledger, r1.bid).asps == {"generate_nonce": prov_view_of(ledger, r1.bid).asps["generate_nonce"],
-                                                 "hashfile": prov_view_of(ledger, r1.bid).asps["hashfile"]}
+    assert set(prov_view_of(ledger, r1.bid).asps) == {"hashfile"}  # cpy dispatches nothing: no prov:asp row
     assert prov_view_of(ledger, r1.bid).cvm_version == "0.6.0-test"
     b = bless(ledger, config, r1.bid, note="first")
     assert b.protocol_id == "l1a" and b.appraiser_id == "ap-test" and ledger.head_blessing("l1a").bundle_bid == r1.bid

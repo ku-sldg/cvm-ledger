@@ -1,13 +1,17 @@
 """appraise and attest over the synthetic CVM, a FileLedger and the plain walker."""
 
 import base64
+import hashlib
 import json
+import secrets
 
 import pytest
 
 from cvm_ledger import cli
 from cvm_ledger.appraise import (
     MISSING_GOLDEN_B64,
+    appraisal_evidence,
+    appraisal_session,
     appraisal_term,
     appraise,
     attest,
@@ -22,7 +26,7 @@ from cvm_ledger.appraise import (
 from cvm_ledger.bundle_dir import Bundle
 from cvm_ledger.common import DuplicateNonceError, LedgerError, NonceReuseError
 from cvm_ledger.config import LedgerConfig
-from cvm_ledger.copland import iter_aspc_bodies
+from cvm_ledger.copland import iter_aspc_bodies, nonce_evt
 from cvm_ledger.cvm import ProtocolDir
 from cvm_ledger.ledger import FileLedger
 from cvm_ledger.prov import bless, show
@@ -33,7 +37,7 @@ from helpers import FIXTURES, FakeSummarizer, SynthClient, bare_protocol_dir, sy
 
 TARGETS = [("hashfile", "a_targ", {"filepath": "/a"}), ("hashfile", "b_targ", {"filepath": "/b"})]
 ALL_KEYS = {"self", "version", "input:manifest", "input:session", "input:term", "input:evidence",
-            "asp:generate_nonce", "asp:hashfile", "a_targ", "b_targ"}
+            "asp:hashfile", "a_targ", "b_targ"}
 
 
 @pytest.fixture
@@ -107,7 +111,7 @@ def test_inject_goldens_covers_every_judged_event(proto):
         elif c == "split_evt":
             walk(b[0]); walk(b[1])
     walk(et)
-    assert all("golden_b64" not in a for a in seen["generate_nonce"] + seen["sig"])
+    assert all("golden_b64" not in a for a in seen["sig"]) and "check_nonce" not in seen
     by_targ = {a["asp_targid"]: a["golden_b64"] for a in seen["hashfile"]}
     assert by_targ == {"a_targ": "QQ==", "b_targ": MISSING_GOLDEN_B64}
     assert seen["prov:self"][0]["golden_b64"] == "Uw==" and seen["prov:version"][0]["golden_b64"] == MISSING_GOLDEN_B64
@@ -118,10 +122,20 @@ def test_inject_goldens_covers_every_judged_event(proto):
 
 def test_appraisal_term_shape():
     t = appraisal_term()
-    assert {"APPR", "SIG", "prov", "bseq", "lseq"} <= term_constructors(t)
-    ids = [b["ASP_ID"] for b in iter_aspc_bodies(t)]
-    assert ids == ["generate_nonce", "hashevidence"]  # the nonce block beside the appraisal, on the empty path
-    assert list(iter_aspc_bodies(t))[0]["ASP_ARGS"]["asp_targid"] == "appraiser_nonce_targ"
+    assert term_constructors(t) == {"APPR", "SIG", "ASPC", "asp", "bseq", "lseq"}  # no nonce ASP, no prov block
+    assert [b["ASP_ID"] for b in iter_aspc_bodies(t)] == ["hashevidence"]
+
+
+def test_appraisal_inputs_are_the_nonce_beside_the_judged_package_under_two_keys():
+    own, judged_key = secrets.token_bytes(32), secrets.token_bytes(32)
+    payload = [{"RawEv": ["AQ==", "Ag=="]}, {"EvidenceT_CONSTRUCTOR": "mt_evt"}]
+    ev = appraisal_evidence(own, payload, {})
+    assert ev[0]["RawEv"] == [base64.b64encode(own).decode(), "AQ==", "Ag=="]
+    assert ev[1] == {"EvidenceT_CONSTRUCTOR": "split_evt", "EvidenceT_BODY": [nonce_evt(2), {"EvidenceT_CONSTRUCTOR": "mt_evt"}]}
+    s = appraisal_session({"Session_Context": {"ASP_Types": {}, "ASP_Comps": {}}}, judged_key, own)
+    assert s["Session_Context"]["Nonce_Args"] == {
+        "1": {"golden_b64": base64.b64encode(judged_key).decode(), "asp_targid": "nonce_1"},
+        "2": {"golden_b64": base64.b64encode(own).decode(), "asp_targid": "nonce_2"}}
 
 
 # ── appraise ─────────────────────────────────────────────────────────────────
@@ -133,16 +147,21 @@ def test_appraise_passes_an_unchanged_measurement(proto, config, ledger, summ):
     r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     rec, components = appraise(client, ledger, config, summ, r2.bid)
     assert rec.role == "appraisal" and rec.protocol_id == "l1a" and rec.verdict.passed
-    assert rec.verdict.components_total == len(components) == 13  # sig, 6 prov, nonce and its prov:asp, 2 x (prov:asp, hashfile)
-    assert {c.targ_id for c in components} == ALL_KEYS | {"nonce_targ", None}  # None: the signature
-    assert rec.inputs == [rec.inputs[0]] and rec.inputs[0].bid == r2.bid and rec.inputs[0].binding_hash == r2.rawev_sha256
+    assert rec.verdict.components_total == len(components) == 13  # sig, both nonces, 6 prov, 2 x (prov:asp, hashfile)
+    assert {c.targ_id for c in components} == ALL_KEYS | {"nonce_1", "nonce_2", None}  # None: the signature
+    assert [c.appr_asp for c in components if c.targ_id in ("nonce_1", "nonce_2")] == ["check_nonce", "check_nonce"]
+    judged_raw = b"".join(base64.b64decode(x) for x in ledger.blobs.package(r2)[0]["RawEv"])
+    assert rec.inputs == [rec.inputs[0]] and rec.inputs[0].bid == r2.bid
+    assert rec.inputs[0].binding_hash == hashlib.sha256(bytes.fromhex(rec.bid) + judged_raw).hexdigest()
     assert rec.golden_provenance[0].source == "blessing" and rec.golden_provenance[0].ref == f"blessing/{r1.bid}"
-    assert rec.golden_provenance[0].targets == sorted(ALL_KEYS)
+    assert rec.golden_provenance[0].targets == sorted(ALL_KEYS - {"input:evidence"})
     assert rec.verdict.components_blob is not None and rec.signature.asp == "sig"
     # the request as sent: the appraisal term over the judged package with goldens, under the judged session
     manifest, request = client.requests[-1]
-    assert request["TERM"] == appraisal_term() and "generate_nonce" in manifest["ASPS"]
-    assert request["ATTESTATION_SESSION"] == client.requests[1][1]["ATTESTATION_SESSION"]
+    assert request["TERM"] == appraisal_term() and "check_nonce" in manifest["ASPS"]
+    judged_session = client.requests[1][1]["ATTESTATION_SESSION"]
+    assert request["ATTESTATION_SESSION"] == appraisal_session(judged_session, bytes.fromhex(r2.bid), bytes.fromhex(rec.bid))
+    assert request["EVIDENCE"][1]["EvidenceT_BODY"][0] == nonce_evt(2) and request["EVIDENCE"][0]["RawEv"][0] == base64.b64encode(bytes.fromhex(rec.bid)).decode()
     assert goldens_used(request["EVIDENCE"][1]) == sorted(ALL_KEYS)
     # pointers and views
     assert [a.bid for a in ledger.appraisals_of(r2.bid)] == [rec.bid]
@@ -188,18 +207,16 @@ def test_a_reference_without_a_target_fails_that_target(proto, config, ledger, s
     r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     rec, _ = appraise(client, ledger, config, summ, r2.bid)
     assert [(f.targ_id, f.reason) for f in rec.verdict.failing] == [("b_targ", "mismatch")]
-    assert rec.golden_provenance[0].targets == sorted(ALL_KEYS)  # asked for; the reference had no answer
+    assert rec.golden_provenance[0].targets == sorted(ALL_KEYS - {"input:evidence"})  # asked for; the reference had no answer
 
 
-def test_a_broken_nonce_source_is_an_incident_and_taints_the_reference(proto, config, ledger, summ):
-    import secrets
-    nonce = secrets.token_bytes(32)
-    broken = SynthClient(TARGETS, fixed_nonce=nonce)
-    r1 = publish_measurement(run_measurement(broken, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
+def test_a_broken_nonce_source_is_an_incident_and_taints_the_reference(proto, config, ledger, summ, monkeypatch):
+    monkeypatch.setattr("cvm_ledger.runs.draw_nonce", lambda: bytes(range(32)))  # this host's nonce source is stuck
+    r1 = publish_measurement(run_measurement(SynthClient(TARGETS), proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     bless(ledger, config, r1.bid)
-    broken.drift = {"a_targ"}  # a legitimately different measurement, same nonce
-    with pytest.raises(NonceReuseError, match="replay") as ei:
-        publish_measurement(run_measurement(broken, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
+    with pytest.raises(NonceReuseError, match="replay") as ei:  # a legitimately different measurement, same nonce
+        publish_measurement(run_measurement(SynthClient(TARGETS, drift={"a_targ"}), proto, FakeSummarizer()), ledger, config, FakeSummarizer())
+    monkeypatch.undo()
     inc = ledger.incidents_of(r1.bid)
     assert len(inc) == 1 and ei.value.incident_key == f"nonce_reuse/{r1.bid}/{inc[0].incoming.rawev_sha256}"
     assert inc[0].existing.appraiser_id == "ap-test"
@@ -235,7 +252,7 @@ def test_appraisal_bundle_dir_round_trips_through_publish(proto, config, ledger,
     meta = json.loads((tmp_path / "ad" / "bundle.json").read_text())
     meta["judged"] = r1.bid
     (tmp_path / "ad" / "bundle.json").write_text(json.dumps(meta))
-    with pytest.raises(LedgerError, match="not the judged"):
+    with pytest.raises(LedgerError, match="not the bytes of the judged bundle"):
         publish_appraisal(Bundle.load(tmp_path / "ad"), ledger, config, summ)
     meta["judged"], meta["against"] = r2.bid, "bundle/" + "0" * 64
     (tmp_path / "ad" / "bundle.json").write_text(json.dumps(meta))

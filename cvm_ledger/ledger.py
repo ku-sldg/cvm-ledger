@@ -1,8 +1,8 @@
 """
 Append-only ledger of Copland bundles, schema cvm-ledger/v1.
 
-Every CVM run produces one signed, nonce'd package; the ledger records it as
-one `bundle` keyed by the sha256 of the nonce the CVM drew for that run. A
+Every CVM run produces one signed package over a nonce the requester issued;
+the ledger records it as one `bundle` keyed by that nonce (its hex). A
 measurement is about the target system; an appraisal is about the bundle it
 names as input and carries its own `verdict`. `judged_by/<input>/<appraisal>`
 pointers make a bundle's judgments one prefix scan; a `blessing` is the
@@ -26,6 +26,7 @@ import fcntl
 import gzip
 import json
 import os
+import re
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple
@@ -35,10 +36,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .common import (  # noqa: F401  (re-exported)
     AlreadyPublishedError,
     NonceReuseError,
-    APPRAISER_NONCE_TARGID,
+    CHECK_NONCE_ASP,
     GENESIS,
-    NONCE_ASP,
-    NONCE_TARGID,
+    NONCE_BYTES,
+    NONCE_EVT,
     SIG_ASPS,
     DuplicateNonceError,
     EvidenceLayoutError,
@@ -66,6 +67,10 @@ PROV_APPR = "goldenbytes_appr"
 PROV_ASP_COMPS: Dict[str, str] = {a: PROV_APPR for a in PROV_ASP_TYPES}
 STACK_KEYS = ("self", "version")  # plus one `asp:<id>` per measured ASP id
 INPUT_KEYS = tuple(f"input:{w}" for w in PROV_INPUTS)
+# The request evidence carries the run's nonce, so its digest is never a
+# reference value; it is checked against the archived request instead, once
+# the tooling prints canonical digests (design.md §14).
+PER_RUN_INPUTS = ("input:evidence",)
 
 
 def prov_slot_name(asp_id: str, args: Optional[dict]) -> str:
@@ -121,13 +126,6 @@ class SlotRef(BaseModel):
     slot: int
     asp: str
     asp_targid: Optional[str] = None
-
-
-class NonceInfo(BaseModel):
-    """Which ASP drew the nonce and its value, in clear."""
-
-    asp: str
-    b64: str
 
 
 class SignatureInfo(BaseModel):
@@ -222,7 +220,8 @@ class BlobStore:
 
 class InputRef(BaseModel):
     """A bundle this run took as initial evidence. `binding_hash` is the
-    `hashevidence` slot over the judged bundle's flattened RawEv bytes."""
+    `hashevidence` slot: the digest of this run's nonce followed by the
+    judged bundle's flattened RawEv bytes."""
 
     bid: str
     binding_hash: Optional[str] = None
@@ -288,8 +287,7 @@ class BundleRecord(LedgerRecord):
     blob: BlobRef
     rawev_count: int
     rawev_sha256: str
-    nonce: NonceInfo
-    signature: SignatureInfo  # every bundle is signed and nonced: the layout refuses one that is not
+    signature: SignatureInfo  # every bundle is signed; the bid is its nonce, so it is nonced
     error: str = ""  # a measurement whose live appraisal run failed, recorded alone: why
     inputs: Optional[List[InputRef]] = None  # appraisal only
     verdict: Optional[Verdict] = None  # appraisal only
@@ -298,8 +296,8 @@ class BundleRecord(LedgerRecord):
 
     @model_validator(mode="after")
     def _role_invariants(self) -> "BundleRecord":
-        if sha256_hex(base64.b64decode(self.nonce.b64)) != self.bid:
-            raise ValueError("bid is not sha256 of the nonce bytes")
+        if not re.fullmatch(f"[0-9a-f]{{{2 * NONCE_BYTES}}}", self.bid):
+            raise ValueError(f"bid is not the hex of a {NONCE_BYTES}-byte nonce")
         if self.role == "appraisal":
             if not self.inputs or self.verdict is None:
                 raise ValueError("an appraisal bundle needs inputs and a verdict")
@@ -405,6 +403,7 @@ class SlotSpan(BaseModel):
     companion: bool = False
     retained: bool = False
     input: bool = False
+    nonce_id: Optional[int] = None  # set on a nonce slot (`asp == NONCE_EVT`)
 
     @property
     def asp_targid(self) -> Optional[str]:
@@ -426,9 +425,10 @@ def _fwd_of(asp_types: dict, asp_id: str) -> Tuple[str, int]:
     return kind, size
 
 
-def _appraised_node(sub: Any) -> Any:
-    """The event a companion judged: a path of left_evt/right_evt wrappers
-    (outermost = innermost split choice) over the original evidence type."""
+def appraised_node(sub: Any) -> Any:
+    """The event a companion judged, an `asp_evt` or a `nonce_evt`: a path of
+    left_evt/right_evt wrappers (outermost = innermost split choice) over
+    the original evidence type."""
     dirs: List[str] = []
     node = sub
     while isinstance(node, dict) and node.get("EvidenceT_CONSTRUCTOR") in ("left_evt", "right_evt"):
@@ -439,18 +439,19 @@ def _appraised_node(sub: Any) -> Any:
         if not (isinstance(node, dict) and node.get("EvidenceT_CONSTRUCTOR") == "split_evt"):
             break
         node = node["EvidenceT_BODY"][0 if d == "left_evt" else 1]
-    return node if isinstance(node, dict) and node.get("EvidenceT_CONSTRUCTOR") == "asp_evt" else None
+    return node if isinstance(node, dict) and node.get("EvidenceT_CONSTRUCTOR") in ("asp_evt", "nonce_evt") else None
 
 
 def slot_layout(et: Any, session: dict) -> List[SlotSpan]:
     """Lay the evidence type out against the flat RawEv list, mirroring the
     CVM's bundling: an EXTEND event's output is prepended to what it extended,
     a REPLACE event's output stands in for it, splits lay out left then
-    right. A companion contributes its verdict slots, plus (EXTEND) the bytes
-    of the event it judged, which the CVM retains."""
+    right. A companion (a value of ASP_Comps, or `check_nonce`, which the
+    spec appoints for nonces) contributes its verdict slots, plus (EXTEND)
+    the bytes of the event it judged, which the CVM retains."""
     ctx = session.get("Session_Context") or {}
     asp_types = ctx.get("ASP_Types") or {}
-    companions = set((ctx.get("ASP_Comps") or {}).values())
+    companions = set((ctx.get("ASP_Comps") or {}).values()) | {CHECK_NONCE_ASP}  # the nonce's companion is built in
     spans: List[SlotSpan] = []
     cursor = [0]
     depth_input = [0]
@@ -482,7 +483,7 @@ def slot_layout(et: Any, session: dict) -> List[SlotSpan]:
         if ctor == "mt_evt":
             return
         if ctor == "nonce_evt":
-            spans.append(SlotSpan(asp="<nonce_evt>", start=cursor[0], count=1))
+            spans.append(SlotSpan(asp=NONCE_EVT, start=cursor[0], count=1, nonce_id=body))
             cursor[0] += 1
             return
         if ctor == "asp_evt":
@@ -496,14 +497,18 @@ def slot_layout(et: Any, session: dict) -> List[SlotSpan]:
             cursor[0] += size
             if is_companion:
                 if kind == "EXTEND":
-                    judged = _appraised_node(sub)
+                    judged = appraised_node(sub)
                     if judged is None:
                         raise EvidenceLayoutError(f"EXTEND companion '{asp_id}': cannot locate the judged event")
                     kept = measured_size(judged)
-                    jp = judged["EvidenceT_BODY"][1]
-                    spans.append(SlotSpan(asp=jp.get("ASP_ID", ""), plc=str(judged["EvidenceT_BODY"][0]),
-                                          args=dict(jp.get("ASP_ARGS") or {}), start=cursor[0],
-                                          count=kept, retained=True))
+                    if judged["EvidenceT_CONSTRUCTOR"] == "nonce_evt":
+                        spans.append(SlotSpan(asp=NONCE_EVT, start=cursor[0], count=kept, retained=True,
+                                              nonce_id=judged["EvidenceT_BODY"]))
+                    else:
+                        jp = judged["EvidenceT_BODY"][1]
+                        spans.append(SlotSpan(asp=jp.get("ASP_ID", ""), plc=str(judged["EvidenceT_BODY"][0]),
+                                              args=dict(jp.get("ASP_ARGS") or {}), start=cursor[0],
+                                              count=kept, retained=True))
                     cursor[0] += kept
                 return
             if kind == "EXTEND":
@@ -538,9 +543,8 @@ class PackageDescription(BaseModel):
     response_sha256: str  # canonical JSON of the whole payload
     rawev_sha256: str  # sha256 over the flattened RawEv bytes (= hashevidence)
     spans: List[SlotSpan]
-    nonce: Optional[SlotRef] = None
-    bid: Optional[str] = None
-    nonce_b64: Optional[str] = None
+    bid: Optional[str] = None  # the nonce's hex, set by `runs.describe` from the verified extractor
+    nonce_id: Optional[int] = None
     signature_ref: Optional[SlotRef] = None
     signature: Optional[SignatureInfo] = None
 
@@ -564,12 +568,11 @@ class PackageDescription(BaseModel):
         return out
 
 
-def describe_package(payload: list, session: dict,
-                     nonce_targid: Optional[str] = NONCE_TARGID) -> PackageDescription:
+def describe_package(payload: list, session: dict) -> PackageDescription:
     """Describe a raw package `[RawEv-dict, EvidenceT]` against its session:
-    find the nonce (bid = sha256 of its bytes) and the signature. Raises
-    EvidenceLayoutError when the layout does not account for every slot or
-    there is more than one nonce event."""
+    lay it out, hash it, find the signature. The nonce is the verified
+    extractor's to find (`runs.describe`). Raises EvidenceLayoutError when
+    the layout does not account for every slot."""
     if not isinstance(payload, list) or len(payload) < 2:
         raise EvidenceLayoutError("payload is not [RawEv, EvidenceT]")
     raw = rawev_bytes(payload)
@@ -577,21 +580,6 @@ def describe_package(payload: list, session: dict,
     accounted = sum(sp.count for sp in spans)
     if accounted != len(raw):
         raise EvidenceLayoutError(f"evidence type accounts for {accounted} slots, RawEv has {len(raw)}")
-
-    nonces = [sp for sp in spans if sp.asp == NONCE_ASP and not sp.input
-              and (nonce_targid is None or sp.asp_targid == nonce_targid)]
-    nonce_ref: Optional[SlotRef] = None
-    bid: Optional[str] = None
-    nonce_b64: Optional[str] = None
-    if len(nonces) > 1:
-        raise EvidenceLayoutError(f"{len(nonces)} nonce events in one package")
-    if nonces:
-        sp = nonces[0]
-        if sp.count != 1:
-            raise EvidenceLayoutError("nonce event does not occupy exactly one slot")
-        nonce_ref = SlotRef(slot=sp.start, asp=sp.asp, asp_targid=sp.asp_targid)
-        bid = sha256_hex(raw[sp.start])
-        nonce_b64 = payload[0]["RawEv"][sp.start]
 
     sigs = [sp for sp in spans if sp.asp in SIG_ASPS and not sp.input]
     signature_ref: Optional[SlotRef] = None
@@ -603,15 +591,7 @@ def describe_package(payload: list, session: dict,
 
     return PackageDescription(
         rawev_count=len(raw), response_sha256=sha256_hex(canonical_json(payload)),
-        rawev_sha256=sha256_hex(b"".join(raw)), spans=spans, nonce=nonce_ref, bid=bid,
-        nonce_b64=nonce_b64, signature_ref=signature_ref, signature=signature)
-
-
-def derive_bid(payload: list, session: dict) -> str:
-    desc = describe_package(payload, session)
-    if desc.bid is None:
-        raise EvidenceLayoutError("package carries no generate_nonce event")
-    return desc.bid
+        rawev_sha256=sha256_hex(b"".join(raw)), spans=spans, signature_ref=signature_ref, signature=signature)
 
 
 # ── the provenance view of a package ─────────────────────────────────────────

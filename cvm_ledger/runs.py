@@ -1,69 +1,72 @@
 """
 Measurement runs and their publication.
 
-    measurement run   lseq (prov (bseq left_path (asp generate_nonce) M)) SIG
-                      -> the raw signed package: the executor's provenance
-                         slots, the nonce, one measurement per target each
-                         beside the digest of the binary that made it, the
-                         signature. `M` is the protocol directory's bare term.
+    measurement run   lseq (bseq left_path cpy (prov M)) SIG  over  nonce_evt 1
+                      -> the raw signed package: the nonce this tool issued,
+                         beside the executor's provenance slots and one
+                         measurement per target each beside the digest of
+                         the binary that made it, under the signature. `M`
+                         is the protocol directory's bare term.
 
-The package becomes one `bundle` record keyed by the sha256 of its nonce,
-with the package and the four inputs it ran on archived content-addressed
-under the state directory. Nothing here judges: `appraise.py` does.
+The package becomes one `bundle` record keyed by its nonce (hex), which the
+verified `NonceSlot` extractor reads back out of the package; the package
+and the four inputs it ran on are archived content-addressed under the
+state directory. Nothing here judges: `appraise.py` does.
 """
 
 from __future__ import annotations
 
+import base64
 import copy
 import gzip
 import hashlib
 import json
 import os
+import secrets
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from .bundle_dir import Bundle
-from .common import EvidenceLayoutError, LedgerError, canonical_json
+from .common import APPRAISAL_NONCE_ID, CHECK_NONCE_ASP, MEASUREMENT_NONCE_ID, NONCE_BYTES, EvidenceLayoutError, LedgerError, canonical_json
 from .config import LedgerConfig, load_appraiser_id, tool_version
-from .summarizer import Summarizer, check_evidence_type, check_term_typed
-from .copland import empty_evidence
+from .summarizer import Summarizer, check_evidence_type, check_term_typed, nonce_key
+from .copland import nonce_evidence
 from .cvm import CvmClient, ProtocolDir
 from .ledger import (
     ACTION_RUN,
-    NONCE_ASP,
-    NONCE_TARGID,
     PROV_ASP_COMPS,
     PROV_ASP_TYPES,
     BlobRef,
     BlobStore,
     BundleRecord,
     Ledger,
-    NonceInfo,
     PackageDescription,
     RequestFiles,
     describe_package,
     is_prov_asp,
 )
 
-NONCE_BYTES = 32
-NONCE_ARGS = {"asp_targid": NONCE_TARGID, "bytes": NONCE_BYTES}
-
 # Session additions every ledger run needs; REPLACE for hashevidence so a
-# binding is one slot. The prov ids are served by the CVM itself and are
-# typed here only so packages lay out.
+# binding is one slot; check_nonce keeps the nonce it judged (EXTEND). The
+# prov ids are served by the CVM itself and are typed here only so packages
+# lay out.
 LEDGER_ASP_TYPES: Dict[str, dict] = {
-    NONCE_ASP: {"FWD": {"FWD": "EXTEND", "_BODY": 1, "EvInSig": "NONE"}, "ATTRS": []},
-    "nonce_appr": {"FWD": {"FWD": "REPLACE", "_BODY": 1}, "ATTRS": []},
+    CHECK_NONCE_ASP: {"FWD": {"FWD": "EXTEND", "_BODY": 1, "EvInSig": "ALL"}, "ATTRS": []},
     "hashevidence": {"FWD": {"FWD": "REPLACE", "_BODY": 1}, "ATTRS": []},
     "magic_appr": {"FWD": {"FWD": "REPLACE", "_BODY": 1}, "ATTRS": []},
     "goldenbytes_appr": {"FWD": {"FWD": "REPLACE", "_BODY": 1}, "ATTRS": []},
     **PROV_ASP_TYPES,
 }
-LEDGER_ASP_COMPS: Dict[str, str] = {NONCE_ASP: "nonce_appr", "hashevidence": "goldenbytes_appr", **PROV_ASP_COMPS}
+LEDGER_ASP_COMPS: Dict[str, str] = {"hashevidence": "goldenbytes_appr", **PROV_ASP_COMPS}
 LEDGER_ASPS = sorted(a for a in LEDGER_ASP_TYPES if not is_prov_asp(a))
 
 SIG = {"TERM_CONSTRUCTOR": "asp", "TERM_BODY": {"ASP_CONSTRUCTOR": "SIG"}}
 APPR = {"TERM_CONSTRUCTOR": "asp", "TERM_BODY": {"ASP_CONSTRUCTOR": "APPR"}}
+CPY = {"TERM_CONSTRUCTOR": "asp", "TERM_BODY": {"ASP_CONSTRUCTOR": "CPY"}}
+
+
+def draw_nonce() -> bytes:
+    return secrets.token_bytes(NONCE_BYTES)
 
 
 # ── term constructors ────────────────────────────────────────────────────────
@@ -111,12 +114,20 @@ def check_bare(term: dict) -> None:
 # ── the ledger's view of a protocol ──────────────────────────────────────────
 
 
+def canonical_order(obj: Any) -> Any:
+    """The same JSON, keys sorted at every depth: what the archive holds. A
+    session is sent in this order because the verified tools compare ASP
+    args structurally, so the CVM must copy them into the package in the
+    order the archived session has."""
+    return json.loads(canonical_json(obj))
+
+
 def ledger_session(session: dict) -> dict:
     s = copy.deepcopy(session)
     ctx = s.setdefault("Session_Context", {})
     ctx.setdefault("ASP_Types", {}).update(copy.deepcopy(LEDGER_ASP_TYPES))
     ctx.setdefault("ASP_Comps", {}).update(LEDGER_ASP_COMPS)
-    return s
+    return canonical_order(s)
 
 
 def ledger_manifest(manifest: dict) -> dict:
@@ -132,17 +143,18 @@ def ledger_protocol(protocol: ProtocolDir) -> ProtocolDir:
 
 
 def measurement_term(protocol: ProtocolDir) -> dict:
-    """`lseq (prov (bseq left_path (asp generate_nonce) M)) SIG`: the CVM
-    records its own provenance and one digest per dispatched ASP under the
-    signature; `sig` runs outside the block and is vouched for by verifying."""
+    """`lseq (bseq left_path cpy (prov M)) SIG` over `nonce_evt 1`: `cpy`
+    carries the issued nonce through on the left, the CVM records its own
+    provenance and one digest per dispatched ASP on the right, `sig` runs
+    outside the block and is vouched for by verifying."""
     m = protocol.measurement_term()
     check_bare(m)
-    return lseq(prov(bseq("left_path", asp(NONCE_ASP, dict(NONCE_ARGS)), m)), SIG)
+    return lseq(bseq("left_path", CPY, prov(m)), SIG)
 
 
 def measurement_request(lp: ProtocolDir) -> dict:
-    """`lp` must be `ledger_protocol(...)`."""
-    return lp.request(term=measurement_term(lp), evidence=empty_evidence())
+    """`lp` must be `ledger_protocol(...)`; a fresh nonce is drawn per request."""
+    return lp.request(term=measurement_term(lp), evidence=nonce_evidence(draw_nonce(), MEASUREMENT_NONCE_ID))
 
 
 # ── archive ──────────────────────────────────────────────────────────────────
@@ -190,19 +202,32 @@ def record_env(config: LedgerConfig) -> Dict[str, str]:
                 appraiser_id=config.appraiser_id or load_appraiser_id(config.state_dir))
 
 
+def issued_nonce(request: dict) -> bytes:
+    """The nonce a request was keyed by: slot 0 of its input evidence, for both shapes."""
+    try:
+        return base64.b64decode(request["EVIDENCE"][0]["RawEv"][0])
+    except (KeyError, IndexError, TypeError, ValueError) as e:
+        raise LedgerError("the request's input evidence carries no nonce in slot 0") from e
+
+
 def describe(bundle: Bundle, summarizer: Summarizer) -> PackageDescription:
-    """The package laid out under the session it was sent. The convention:
-    every bundle carries a nonce and a signature; one without is refused, and
-    so is one whose evidence type is not what its term and input evidence yield."""
+    """The package laid out under the session it was sent, keyed by the nonce
+    the verified extractor finds in it. The convention: every bundle is
+    signed and keyed by the nonce its request issued; one that is not is
+    refused, and so is one whose evidence type is not what its term and
+    input evidence yield."""
     try:
         desc = describe_package(bundle.payload, bundle.session)
     except EvidenceLayoutError as e:
         raise LedgerError(f"package not describable: {e}") from e
-    if desc.bid is None or desc.nonce_b64 is None:
-        raise LedgerError("package carries no generate_nonce event")
     if desc.signature is None:
         raise LedgerError("package carries no signature event: every bundle is signed")
     check_evidence_type(bundle.payload, bundle.request["TERM"], bundle.request["EVIDENCE"], bundle.session, summarizer)
+    nonce_id = APPRAISAL_NONCE_ID if bundle.meta.role == "appraisal" else MEASUREMENT_NONCE_ID
+    desc.bid = nonce_key(bundle.payload, bundle.session, summarizer, nonce_id)
+    desc.nonce_id = nonce_id
+    if desc.bid != issued_nonce(bundle.request).hex():
+        raise LedgerError("the package's nonce is not the one its request issued")
     return desc
 
 
@@ -212,8 +237,7 @@ def measurement_record(bundle: Bundle, desc: PackageDescription, ledger: Ledger,
     return BundleRecord(
         bid=desc.bid, role="measurement", protocol_id=bundle.meta.protocol_id,
         response_sha256=desc.response_sha256, blob=archive_response(bundle.response, ledger.blobs),
-        rawev_count=desc.rawev_count, rawev_sha256=desc.rawev_sha256,
-        nonce=NonceInfo(asp=desc.nonce.asp, b64=desc.nonce_b64), signature=desc.signature,
+        rawev_count=desc.rawev_count, rawev_sha256=desc.rawev_sha256, signature=desc.signature,
         request=request_files(bundle.request, bundle.manifest, ledger.blobs), **record_env(config))
 
 

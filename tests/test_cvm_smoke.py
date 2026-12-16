@@ -1,6 +1,8 @@
 """The real CVM end to end: measure, publish, bless, show, provision, through
 the CLI with a FileLedger. Needs the built `cvm` and the ASP binaries."""
 
+import base64
+import hashlib
 import json
 import os
 import shutil
@@ -19,7 +21,7 @@ pytestmark = pytest.mark.cvm
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     cfg = CvmConfig()
-    if not os.path.isfile(cfg.cvm_binary) or not os.path.isfile(os.path.join(cfg.asp_bin, "generate_nonce")):
+    if not os.path.isfile(cfg.cvm_binary) or not os.path.isfile(os.path.join(cfg.asp_bin, "check_nonce")):
         pytest.skip("CVM binary or ASP binaries not built")
     monkeypatch.setenv("CVM_LEDGER_DIR", str(tmp_path / "ledger"))
     monkeypatch.setenv("CVM_LEDGER_STATE_DIR", str(tmp_path / "state"))
@@ -61,7 +63,7 @@ def test_measure_publish_bless_show_provision(env, capsys):
     shown = json.loads(capsys.readouterr().out)
     assert shown["blessed"]["note"] == "smoke" and shown["prov"]["cvm_version"]
     # the executor, every dispatched ASP and the four inputs, as the CVM measured them
-    assert {"self", "version", "asp:generate_nonce", "asp:hashfile", "input:manifest", "input:session", "input:term", "input:evidence"} <= set(shown["prov"]["values"])
+    assert set(shown["prov"]["values"]) == {"self", "version", "asp:hashfile", "input:manifest", "input:session", "input:term", "input:evidence"}
 
     assert main(["provision", env["proto"]]) == 0
     bid2 = capsys.readouterr().out.strip()
@@ -86,7 +88,10 @@ def test_attest_and_appraise_against_the_blessing(env, capsys):
     assert verdict == "verdict: pass (17 components)"
     led = FileLedger(env["ledger"])
     arec = led.get(abid)
-    assert arec.role == "appraisal" and arec.inputs[0].bid == mbid and arec.inputs[0].binding_hash == led.get(mbid).rawev_sha256
+    judged_raw = b"".join(base64.b64decode(x) for x in led.blobs.package(led.get(mbid))[0]["RawEv"])
+    assert arec.role == "appraisal" and arec.inputs[0].bid == mbid
+    assert arec.inputs[0].binding_hash == hashlib.sha256(bytes.fromhex(abid) + judged_raw).hexdigest()
+    assert {c["targ_id"] for c in json.loads(led.blobs.get(arec.verdict.components_blob))} >= {"nonce_1", "nonce_2"}
     assert arec.golden_provenance[0].ref == f"blessing/{ref}" and env["edited_targ"] in arec.golden_provenance[0].targets
     assert arec.verdict.interpreter == "verified-summary" and arec.signature.asp == "sig"
 
@@ -187,7 +192,7 @@ def test_the_evidence_type_is_recomputed_by_the_verified_tool(env, capsys, tmp_p
     from cvm_ledger.config import CvmConfig, LedgerConfig
     from cvm_ledger.cvm import CvmSubprocessClient, ProtocolDir
     from cvm_ledger.ledger import describe_package
-    from cvm_ledger.runs import ledger_protocol, measurement_record, measurement_request
+    from cvm_ledger.runs import issued_nonce, ledger_protocol, measurement_record, measurement_request
     from cvm_ledger.summarizer import VerifiedSummarizer, check_evidence_type
     from cvm_ledger.sync import Ingest, sync
     from helpers import relabel_target
@@ -210,7 +215,9 @@ def test_the_evidence_type_is_recomputed_by_the_verified_tool(env, capsys, tmp_p
     bundle = Bundle.of_run("l1a", lp.manifest, request, response)
     cfg_site = LedgerConfig(ledger_dir=str(tmp_path / "site"), state_dir=str(tmp_path / "site_state"), password="unused")
     site = FileLedger(cfg_site.ledger_dir)
-    site.commit_bundles([measurement_record(bundle, describe_package(bundle.payload, bundle.session), site, cfg_site)])
+    desc = describe_package(bundle.payload, bundle.session)
+    desc.bid = issued_nonce(request).hex()
+    site.commit_bundles([measurement_record(bundle, desc, site, cfg_site)])
     report = sync(site, led, ingest=Ingest(CvmSubprocessClient(), summ, LedgerConfig()))
     assert not report.ok and "evidence type is not what its term and input evidence yield" in report.stopped
     assert len(led.bundles()) == 3 and not led.exists(f"bundle/{site.bundles()[0].bid}")  # the reference, the attest pair; nothing merged

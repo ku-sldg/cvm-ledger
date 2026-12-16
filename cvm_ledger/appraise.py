@@ -1,11 +1,14 @@
 """
 Appraisal of a stored measurement bundle against a reference, and `attest`.
 
-    appraisal run   lseq (bseq right_path (prov (asp generate_nonce))
-                               (bseq both_paths (asp hashevidence) APPR)) SIG
-                    initial evidence: the judged package, every event's
-                    expectation (`golden_b64`) injected from the reference's
-                    slot for the same target id or prov slot name.
+    appraisal run   lseq (bseq both_paths (asp hashevidence) APPR) SIG
+                    over  split (nonce_evt 2) <judged package>
+                    initial evidence: this run's nonce beside the judged
+                    package, every event's expectation (`golden_b64`)
+                    injected from the reference's slot for the same target
+                    id or prov slot name; the session's `Nonce_Args` give
+                    `check_nonce` the judged bundle's key for `nonce_evt 1`
+                    and this run's for `nonce_evt 2`.
 
 The CVM judges; the verified summarizer reads its verdicts; this module
 records them as one `appraisal` bundle pointing at the bundle it judged.
@@ -19,7 +22,10 @@ import json
 from typing import Any, Dict, List, Optional, Tuple
 
 from .bundle_dir import Bundle
-from .common import APPRAISER_NONCE_TARGID, NONCE_ASP, NONCE_TARGID, SIG_ASPS, EvidenceLayoutError, LedgerError, canonical_json
+from . import runs
+from .common import (APPRAISAL_NONCE_ID, MEASUREMENT_NONCE_ID, SIG_ASPS, EvidenceLayoutError, LedgerError, canonical_json,
+                     nonce_targid, sha256_hex)
+from .copland import nonce_evt
 from .config import LedgerConfig
 from .cvm import CvmClient, ProtocolDir
 from .ledger import (
@@ -27,41 +33,78 @@ from .ledger import (
     BundleRecord,
     FailingComponent,
     GoldenProvenance,
+    PER_RUN_INPUTS,
     InputRef,
     Ledger,
-    NonceInfo,
     Verdict,
     describe_package,
+    rawev_bytes,
     slot_layout,
 )
 from .runs import (
     APPR,
-    NONCE_BYTES,
     SIG,
     archive_response,
     asp,
     bseq,
+    canonical_order,
+    describe,
     fetch_package,
     lseq,
-    prov,
     publish_measurement,
     record_env,
     request_files,
     run_measurement,
 )
-from .summarizer import Component, Summarizer, component_id, overall, check_evidence_type
+from .summarizer import Component, Summarizer, component_id, overall
 
-APPRAISER_NONCE_ARGS = {"asp_targid": APPRAISER_NONCE_TARGID, "bytes": NONCE_BYTES}
 MISSING_GOLDEN_B64 = base64.b64encode(bytes(32)).decode()  # a target the reference lacks: cannot match
-UNJUDGED_BY_GOLDEN = (NONCE_ASP, *SIG_ASPS)  # nonce_appr and sig_appr take no golden
+UNJUDGED_BY_GOLDEN = SIG_ASPS  # sig_appr takes no golden; nonces are judged through Nonce_Args
 
 
 def appraisal_term() -> dict:
-    """The appraiser's nonce block sits beside the appraisal on the empty
-    path: it is never judged (no golden was injected for it), and every
-    EXTEND/InNone event receives empty evidence, as the type system requires."""
-    return lseq(bseq("right_path", prov(asp(NONCE_ASP, dict(APPRAISER_NONCE_ARGS))),
-                     bseq("both_paths", asp("hashevidence", {}), APPR)), SIG)
+    """`hashevidence` binds this run's nonce and the judged package in one
+    digest beside their appraisal, under the signature."""
+    return lseq(bseq("both_paths", asp("hashevidence", {}), APPR), SIG)
+
+
+def nonce_args(judged_key: bytes, own: bytes) -> dict:
+    """`Session_Context.Nonce_Args`: what `check_nonce` expects in each nonce slot."""
+    return {str(MEASUREMENT_NONCE_ID): {"golden_b64": base64.b64encode(judged_key).decode(), "asp_targid": nonce_targid(MEASUREMENT_NONCE_ID)},
+            str(APPRAISAL_NONCE_ID): {"golden_b64": base64.b64encode(own).decode(), "asp_targid": nonce_targid(APPRAISAL_NONCE_ID)}}
+
+
+def appraisal_session(session: dict, judged_key: bytes, own: bytes) -> dict:
+    s = copy.deepcopy(session)
+    s.setdefault("Session_Context", {})["Nonce_Args"] = nonce_args(judged_key, own)
+    return canonical_order(s)
+
+
+def appraisal_evidence(own: bytes, judged_payload: list, goldens: Dict[str, str]) -> list:
+    """`split (nonce_evt 2) <judged with goldens>`, the nonce in slot 0."""
+    raw = [base64.b64encode(own).decode(), *judged_payload[0]["RawEv"]]
+    et = {"EvidenceT_CONSTRUCTOR": "split_evt", "EvidenceT_BODY": [nonce_evt(APPRAISAL_NONCE_ID), inject_goldens(judged_payload[1], goldens)]}
+    return [{"RawEv": raw}, et]
+
+
+def check_appraisal_inputs(evidence: list, session: dict, judged: BundleRecord, own: bytes, binding: str) -> None:
+    """What an appraisal's archived request must be, given its own key and the
+    bundle it names: slot 0 is its nonce, the rest the judged bytes, the
+    `hashevidence` binding their digest, and `Nonce_Args` exactly the two
+    keys. Shared by publishing and merging."""
+    raw = rawev_bytes(evidence)
+    if not raw or raw[0] != own:
+        raise LedgerError("the request's slot 0 is not the appraisal nonce")
+    if sha256_hex(b"".join(raw[1:])) != judged.rawev_sha256:
+        raise LedgerError(f"the request's evidence is not the bytes of the judged bundle {judged.bid[:16]}…")
+    et = evidence[1]
+    if not (isinstance(et, dict) and et.get("EvidenceT_CONSTRUCTOR") == "split_evt" and et["EvidenceT_BODY"][0] == nonce_evt(APPRAISAL_NONCE_ID)):
+        raise LedgerError(f"the request's evidence is not split (nonce_evt {APPRAISAL_NONCE_ID}) <judged>")
+    if binding != sha256_hex(b"".join(raw)):
+        raise LedgerError(f"the hashevidence binding {binding[:16]}… is not the digest of the appraisal nonce and the judged bytes")
+    want = nonce_args(bytes.fromhex(judged.bid), own)
+    if (session.get("Session_Context") or {}).get("Nonce_Args") != want:
+        raise LedgerError("the session's Nonce_Args are not {1: the judged key, 2: the appraisal key}")
 
 
 # ── the reference and its goldens ────────────────────────────────────────────
@@ -99,15 +142,26 @@ def reference(ledger: Ledger, protocol_id: str, against: Optional[str] = None) -
 def goldens_of(ledger: Ledger, ref: BundleRecord) -> Dict[str, str]:
     """Base64 slot per target id and per prov slot name of the reference's package."""
     _rec, payload, session = fetch_package(ledger, ref.bid)
-    desc = describe_package(payload, session)
-    slots = desc.slots_by_target(payload[0]["RawEv"])
-    return {k: v for k, v in slots.items() if k not in (NONCE_TARGID, APPRAISER_NONCE_TARGID)}
+    return describe_package(payload, session).slots_by_target(payload[0]["RawEv"])
+
+
+def with_per_run_inputs(goldens: Dict[str, str], judged_payload: list, session: dict) -> Dict[str, str]:
+    """A per-run input slot gets the judged package's own value: the CVM
+    judges every event, and this one has no reference to meet."""
+    own = describe_package(judged_payload, session).slots_by_target(judged_payload[0]["RawEv"])
+    return {**goldens, **{k: own[k] for k in PER_RUN_INPUTS if k in own}}
+
+
+def judged_targets(et: Any) -> List[str]:
+    """What an appraisal answered for against its reference: every golden used, less the per-run inputs."""
+    return [t for t in goldens_used(et) if t not in PER_RUN_INPUTS]
 
 
 def inject_goldens(et: Any, goldens: Dict[str, str]) -> Any:
-    """`golden_b64` into every judged event's args of the (unsigned) evidence
-    type. A target the reference does not know gets a value that cannot
-    match: a new file, a new binary, an unknown input, fails closed."""
+    """`golden_b64` into every judged event's args of the evidence type. A
+    target the reference does not know gets a value that cannot match: a new
+    file, a new binary, an unknown input, fails closed. Nonce slots carry no
+    args: their goldens travel in the session's `Nonce_Args`."""
     et = copy.deepcopy(et)
 
     def walk(n: Any) -> None:
@@ -234,14 +288,16 @@ def run_appraisal(client: CvmClient, ledger: Ledger, bid: str, against: Optional
     key, ref = reference(ledger, rec.protocol_id, against)
     if ref.bid == bid:
         raise LedgerError(f"{bid} is its own reference: a package's values are never its expectation")
-    goldens = goldens_of(ledger, ref)
     _rec, payload, session = fetch_package(ledger, bid)
+    goldens = with_per_run_inputs(goldens_of(ledger, ref), payload, session)
     manifest = ledger.blobs.request_input(rec, "manifest")
     if not isinstance(manifest, dict):
         raise LedgerError(f"the manifest of bundle {bid} is not in this ledger's blob store")
     plc = session.get("Session_Plc", "P0")
+    own = runs.draw_nonce()
     request = {"TYPE": "REQUEST", "ACTION": "RUN", "REQ_PLC": plc, "TO_PLC": plc, "TERM": appraisal_term(),
-               "EVIDENCE": [payload[0], inject_goldens(payload[1], goldens)], "ATTESTATION_SESSION": session}
+               "EVIDENCE": appraisal_evidence(own, payload, goldens),
+               "ATTESTATION_SESSION": appraisal_session(session, bytes.fromhex(bid), own)}
     response = client.run(manifest, request)
     bundle = Bundle.of_run(rec.protocol_id, manifest, request, response, role="appraisal", judged=bid, against=key)
     bundle.payload  # a failed run is refused here, before anything is written
@@ -252,8 +308,9 @@ def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger
                      summarizer: Summarizer) -> BundleRecord:
     """The record of an appraisal bundle: the package, its verdict, what it
     judged and what it judged against. The judged bundle and the reference
-    must be in the ledger, the request's evidence must be the judged package,
-    and the package's evidence type must be what the term yields from it."""
+    must be in the ledger, the request must be this run's nonce beside the
+    judged package under the two-key `Nonce_Args`, and the package's evidence
+    type must be what the term yields from it."""
     meta = bundle.meta
     if meta.role != "appraisal":
         raise LedgerError(f"appraisal_record: bundle role is {meta.role}")
@@ -263,19 +320,12 @@ def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger
     if not ledger.exists(meta.against):
         raise LedgerError(f"reference {meta.against} is not in the ledger")
     evidence = bundle.request["EVIDENCE"]
+    desc = describe(bundle, summarizer)
     try:
-        ev_desc = describe_package(evidence, bundle.session)
-        desc = describe_package(bundle.payload, bundle.session, nonce_targid=APPRAISER_NONCE_TARGID)
         _branch, binding = appraisal_branch(bundle.payload, bundle.session)
     except EvidenceLayoutError as e:
         raise LedgerError(f"appraisal package not describable: {e}") from e
-    if ev_desc.bid != meta.judged:
-        raise LedgerError(f"the request's evidence is bundle {ev_desc.bid}, not the judged {meta.judged}")
-    if desc.bid is None:
-        raise LedgerError("appraisal package carries no appraiser nonce")
-    if binding != judged.rawev_sha256:
-        raise LedgerError(f"the hashevidence binding {binding[:16]}… is not the judged bundle's rawev hash")
-    check_evidence_type(bundle.payload, bundle.request["TERM"], evidence, bundle.session, summarizer)
+    check_appraisal_inputs(evidence, bundle.session, judged, bytes.fromhex(desc.bid), binding)
     comp_json = canonical_json([c.model_dump(mode="json") for c in components])
     verdict = Verdict(passed=overall(components), components_total=len(components),
                       failing=[FailingComponent(targ_id=c.targ_id, appr_asp=c.appr_asp, reason=c.reason)
@@ -284,11 +334,10 @@ def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger
     return BundleRecord(
         bid=desc.bid, role="appraisal", protocol_id=meta.protocol_id,
         response_sha256=desc.response_sha256, blob=archive_response(bundle.response, ledger.blobs),
-        rawev_count=desc.rawev_count, rawev_sha256=desc.rawev_sha256,
-        nonce=NonceInfo(asp=desc.nonce.asp, b64=desc.nonce_b64), signature=desc.signature,
+        rawev_count=desc.rawev_count, rawev_sha256=desc.rawev_sha256, signature=desc.signature,
         inputs=[InputRef(bid=meta.judged, binding_hash=binding)], verdict=verdict,
         golden_provenance=[GoldenProvenance(source="blessing" if meta.against.startswith("blessing/") else "bundle",
-                                            ref=meta.against, targets=goldens_used(evidence[1]))],
+                                            ref=meta.against, targets=judged_targets(evidence[1]))],
         request=request_files(bundle.request, bundle.manifest, ledger.blobs), **record_env(config))
 
 

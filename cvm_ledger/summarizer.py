@@ -5,8 +5,10 @@ copland-evidence-tools (Rocq, CakeML-extracted) re-partitions the flat RawEv
 into one entry per appraisal event with a machine-checked theorem: every slot
 accounted for, each entry's appraiser the session-declared companion of its
 measurement. Python only reads each entry: slot 0 decoded as "" is a pass,
-anything else the reason; the target id is the appraised event's asp_targid.
-The tool reads its request from a file: real evidence exceeds the CakeML argv
+anything else the reason; the target id is the appraised event's asp_targid,
+or `nonce_<id>` for a `check_nonce` row over a nonce. The same tool's
+`NonceSlot` extracts the nonce a package is keyed by (design.md §14). The
+tool reads its request from a file: real evidence exceeds the CakeML argv
 buffer. Its summary JSON repeats keys for repeated ASP ids, so it is parsed
 as pairs.
 """
@@ -19,12 +21,12 @@ import os
 import subprocess
 import tempfile
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel
 
-from .common import LedgerError
-from .ledger import prov_slot_name, is_prov_asp
+from .common import NONCE_BYTES, LedgerError, nonce_targid
+from .ledger import appraised_node, is_prov_asp, prov_slot_name
 
 
 class Component(BaseModel):
@@ -88,6 +90,10 @@ class Summarizer(ABC):
     def evidence_type(self, term: dict, evidence: list, session: dict) -> dict:
         """The EvidenceT `term` yields from `evidence` under `session`, or raise SummaryError."""
 
+    @abstractmethod
+    def nonce_slot(self, payload: list, session: dict) -> Tuple[int, bytes]:
+        """(nonce id, nonce bytes) of a package of one of the ledger's two shapes, or raise SummaryError."""
+
 
 class EvidenceTypeMismatch(LedgerError):
     """The packaged evidence type is not what the term and input evidence yield."""
@@ -114,8 +120,21 @@ def check_term_typed(term: dict, evidence: list, session: dict, summarizer: Summ
         return summarizer.evidence_type(term, evidence, session)
     except SummaryError as e:
         raise IllTypedTerm("the term has no evidence type under its session, so no package of it could be "
-                           "summarized or type-checked (an EXTEND/InNone ASP such as hashfile or generate_nonce "
-                           f"must receive empty evidence: sequence them with bseq, not lseq); {e}") from e
+                           "summarized or type-checked (an EXTEND/InNone ASP such as hashfile must receive "
+                           f"empty evidence: sequence them with bseq, not lseq); {e}") from e
+
+
+def nonce_key(payload: list, session: dict, summarizer: Summarizer, nonce_id: int) -> str:
+    """The bundle id: hex of the nonce the verified extractor finds, which must be `nonce_evt nonce_id`."""
+    try:
+        nid, nonce = summarizer.nonce_slot(payload, session)
+    except SummaryError as e:
+        raise LedgerError(f"package has no nonce slot: {e}") from e
+    if nid != nonce_id:
+        raise LedgerError(f"the package is keyed by nonce_evt {nid}, not nonce_evt {nonce_id}")
+    if len(nonce) != NONCE_BYTES:
+        raise LedgerError(f"nonce length {len(nonce)} is not {NONCE_BYTES}")
+    return nonce.hex()
 
 
 class VerifiedSummarizer(Summarizer):
@@ -152,6 +171,14 @@ class VerifiedSummarizer(Summarizer):
             raise SummaryError("typecheck gave no evidence type")
         return body
 
+    def nonce_slot(self, payload: list, session: dict) -> Tuple[int, bytes]:
+        request = {"TYPE": "REQUEST", "ACTION": "NonceSlot", "ATTESTATION_SESSION": session, "EVIDENCE": payload}
+        body = self._call(request, "nonce_slot")["PAYLOAD"]
+        try:
+            return int(body["id"]), base64.b64decode(body["value"]["RawEv"][0])
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            raise SummaryError(f"nonce_slot gave no (id, value): {e}") from e
+
     def summarize(self, response: dict, session: dict) -> List[Component]:
         payload = response.get("PAYLOAD")
         if not isinstance(payload, list) or len(payload) < 2:
@@ -166,6 +193,11 @@ class VerifiedSummarizer(Summarizer):
                 rv = dict(rawev)["RawEv"]
                 slots += len(rv)
                 passed, reason = decode_verdict(rv[0] if rv else "")
+                judged = appraised_node(et)  # the spec wraps a judged nonce in its split's path
+                if isinstance(judged, dict) and judged.get("EvidenceT_CONSTRUCTOR") == "nonce_evt":
+                    results.append(Component(appr_asp=appr_id, target_asp=aid, targ_id=nonce_targid(int(judged["EvidenceT_BODY"])),
+                                             passed=passed, reason=reason))
+                    continue
                 target_asp, args = _appraised(et)
                 results.append(Component(appr_asp=appr_id, target_asp=target_asp if target_asp != "unknown" else aid,
                                          targ_id=component_id(aid, args), passed=passed, reason=reason, args=args))
