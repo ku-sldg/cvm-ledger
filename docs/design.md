@@ -801,7 +801,11 @@ nice-to-have, not asked for.
 copland-spec `nonce_args` and cvm lookup (landed 2026-12-16, unpushed:
 `4c0eef9`, `d5a8e94`; the session key is `Nonce_Args`, absent reads as an
 empty map, and APPR over `nonce_evt 1` was confirmed with `TypeCheck` to
-type only when the map holds id 1 and `check_nonce` is `EXTEND 1`); then
-`CPY` in copland-spec and cvm; `NonceOf` for the `cpy` shapes only;
-asp-libs `check_nonce`; then the ledger in one change with every fixture
-re-recorded.
+type only when the map holds id 1 and `check_nonce` is `EXTEND 1`); `CPY`
+in copland-spec, copland-manifest-tools and cvm (landed 2026-12-16,
+unpushed: `229a002`, `275595e`, `c05132c`; JSON `"ASP_CONSTRUCTOR": "CPY"`,
+`events_size` 0, no trace event, no manifest entry; the measurement term
+above was confirmed with `TypeCheck` to type to
+`sig (split (nonce_evt 1) (prov-stack … hashfile))`, the naive term
+refused); then `NonceOf` for the `cpy` shapes only; asp-libs `check_nonce`;
+then the ledger in one change with every fixture re-recorded.
