@@ -814,5 +814,8 @@ refused); `NonceSlot` (landed 2026-12-16, unpushed: copland-spec `a926bd5`
 `appraisal_nonce_slot` and `nonce_slot_sound`; copland-evidence-tools
 `7516a08`, request `{ACTION: "NonceSlot", ATTESTATION_SESSION, EVIDENCE}`,
 payload `{ "id": n, "value": { "RawEv": [bytes] } }`, cram tests for both
-shapes and both refusals); then asp-libs `check_nonce`; then the ledger in
-one change with every fixture re-recorded.
+shapes and both refusals); asp-libs `check_nonce` (landed 2026-12-16,
+unpushed: `73839f3`; args `golden_b64` required and `asp_targid` optional,
+verdict empty for pass, 32-byte length then byte equality, the all-zero test
+dropped as redundant with the compare; `generate_nonce` and `nonce_appr`
+deleted); then the ledger in one change with every fixture re-recorded.
