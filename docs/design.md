@@ -251,18 +251,11 @@ show      <abid2>           -> verdict and prov view
   merges before both `TypeCheck` and `APPSUMM`, so the tools compute
   against the context the CVM ran with and a bare session is accepted.
   The ledger's own `prov:*` session entries are now redundant but harmless.
-- The CVM runs ill-typed terms. `typeof` (copland-spec TypeSys, which the
-  verified summary and `TypeCheck` both rest on) refuses an EXTEND/InNone
-  ASP over non-empty evidence (`tc_extend_in_none`); `eval`, which the
-  CVM's evidence-type theorem is about, has no such rule, and the CVM has
-  no intake type check. Confirmed 2026-12-15: `lseq hashfile hashfile`
-  runs on the CVM to a signed 13-slot package that the tool will not type.
-  Options: relax the rule (Will's type system; the summary's correctness
-  proof rests on it), type-check at CVM intake so every package is
-  well-typed by construction, or leave `typeof` as the discipline term
-  authors meet. The ledger takes the third for now (section 13); a
-  `typeof`-implies-`eval` soundness theorem would bridge the two under any
-  option, and none exists in the current TypeSys.
+- `typeof` versus `eval`: settled 2026-12-16 as intentional. The CVM is the
+  permissive runtime and runs phrases `TypeCheck` refuses (`lseq hashfile
+  hashfile`, confirmed 2026-12-15); `typeof` is the discipline, unenforced
+  by the CVM. The ledger types every phrase it writes before running it
+  (`check_term_typed`) and shapes its phrases to type (section 14).
 
 ## 11. Risks
 
@@ -616,7 +609,8 @@ for it. The two structural checks above are the next build; both are small.
 
 The nonce is Copland's `nonce_evt`, issued by the requester as initial
 evidence. Nonce generation stays outside the CVM. Design only; nothing
-here is built.
+here is built. Will's answers to the two type-system questions
+(2026-12-16, `docs/notes/typesys_questions_for_will.md`) are folded in.
 
 ### Decisions
 
@@ -626,8 +620,20 @@ here is built.
   challenge: `sig` signs over the slot and `prov:input:evidence` digests it.
   A remote challenger later is the same design with another party drawing
   the bytes; deferred.
-- **The measurement term is `lseq (prov M) SIG`.** No `generate_nonce`
-  event. The package's key is the nonce bytes.
+- **The measurement term is `lseq (bseq left_path (asp SIG) (prov M)) SIG`.**
+  The nonce goes left, where the inner `SIG` (EXTEND InAll) signs it and
+  retains it beneath its signature; `prov M` runs on the empty right side,
+  so no measurement ASP receives the nonce; the outer `SIG` signs the
+  nonce alongside the measurements. Will asked for exactly this: the nonce
+  not passed to each measurement ASP, yet signed with them. The inner
+  `SIG` is there because the term language has no identity phrase: it is
+  the one built-in EXTEND InAll phrase that keeps its input, so it is what
+  parks the nonce. One extra `sig` slot and one extra `sig_appr` at
+  appraisal; a future identity phrase would remove both. No
+  `generate_nonce` event. The package's key is the nonce bytes. Confirmed
+  with the rebuilt `TypeCheck` on the l1a protocol (2026-12-16): this term
+  types over `nonce_evt 1`; the naive `lseq (prov M) SIG` over the same
+  input is refused.
 - **The appraisal input is `split (nonce_evt k) judged`**, the appraiser's
   fresh challenge beside the judged package, RawEv the nonce followed by
   the judged bytes. The term is `lseq (bseq both_paths (asp hashevidence) APPR) SIG`
@@ -645,9 +651,12 @@ here is built.
   for a nonce from an untrusted source, and equality with `golden_b64`,
   which binds the appraisal to the challenge it was meant to answer. A
   ledger ASP in asp-libs with `nonce_appr`'s body under the spec's name.
-  Declared EXTEND InAll (the CVM's `well_formed_context`), so the
-  appraiser's nonce survives APPR as the appraisal's key; under REPLACE it
-  would exist only inside the `hashevidence` digest.
+  Its type is fixed by the spec as `EXTEND 1` (Will, 2026-12-16: the
+  hard-coded REPLACE in `tc_appr_nonce` changes to EXTEND 1; clients do not
+  get to choose a type for a built-in appraisal ASP), which agrees with the
+  CVM's `well_formed_context`. Sessions declare it so. EXTEND is what lets
+  the appraiser's nonce survive APPR as the appraisal's key; under REPLACE
+  it would exist only inside the `hashevidence` digest.
 - **Nonce ids.** A fresh nonce takes the id one above the highest present
   in the input evidence it sits beside: a measurement takes 1, its
   appraisal 2, a re-appraisal 3. Branching copies a nonce under its one id,
@@ -712,30 +721,29 @@ freshness result.
 
 | Repo | Change |
 |---|---|
-| copland-spec | `GlobalContext.nonce_args` and its codec; `appr_procedure'` and the event list look up the args; `tc_appr_nonce` takes the lookup as a premise and reads `check_nonce`'s declared type from `asp_types` like every other companion rule, instead of hard-coding REPLACE; the five inversion sites and the decision procedure follow. `Appraisal.v` is unchanged. |
+| copland-spec | `GlobalContext.nonce_args` and its codec; `appr_procedure'` and the event list look up the args; `tc_appr_nonce` takes the lookup as a premise and its hard-coded `check_nonce` type becomes `EXTEND 1` (still fixed, not client-chosen); the five inversion sites and the decision procedure follow. `Appraisal.v` is unchanged. |
 | cvm | one line in `invoke_APPR'`: look up, then `invoke_ASP` with the found args. `cvm_evidence_type` holds since `eval` reads the same context. |
 | copland-evidence-tools | the codec via the spec; `NonceOf`. |
 | copland-manifest-tools | nothing; it already adds `check_nonce` for a nonce. |
 | asp-libs | `check_nonce` in the `ledger-asps` set. |
 | cvm-ledger | request shapes, `nonce_args` construction, key by extraction, the three audit checks, `prov:input` digest check, fixtures re-recorded. |
 
-### The InNone collision
+### typeof versus eval: settled
 
-With the nonce as input, every measurement ASP has evidence in front of
-it: `prov_elab` puts the provenance stack on an empty path, but `measure`
-hands the evidence to each ASP, and HAMR's sessions declare `hashfile`
-EXTEND/InNone. Under `tc_extend_in_none` every measurement term over a
-nonce is ill-typed and `TypeCheck` refuses it; the CVM, which does not
-read the flag, runs it. Options: declare the measurement ASPs InAll, which
-types but says something false about them; relax the rule, since an InNone
-ASP ignoring the evidence in front of it is what `eval` and the CVM
-already do; or add a park-aside construct. This design is the concrete
-reason to settle `typeof` versus `eval` (section 10) with Will; InAll
-declarations are the stopgap if that takes time.
+Will (2026-12-16): the gap is intentional. The CVM is the permissive
+runtime and runs more phrases than `TypeCheck` admits; `typeof` is the
+discipline, and it is not enforced by the CVM. Two consequences for the
+ledger. Every phrase the ledger writes must type-check, enforced by the
+ledger's own pre-run `check_term_typed`, which stays. And the measurement
+phrase is shaped so the nonce reaches no measurement ASP (above): with
+the nonce on the inner `SIG`'s side and `prov M` on the empty side, HAMR's
+`bseq both_paths` chains of InNone ASPs type exactly as they do today.
+`tc_extend_in_none` is not relaxed and no session declares a measurement
+ASP InAll. The `typeof`-implies-`eval` soundness theorem remains a
+nice-to-have, not asked for.
 
 ### Order
 
-Settle the two type-system items (InNone; `check_nonce`'s declared type
-read from the context). Then copland-spec, cvm, evidence-tools `NonceOf`,
-asp-libs `check_nonce`, and the ledger in one change with every fixture
-re-recorded.
+copland-spec (`nonce_args`, `tc_appr_nonce` to EXTEND 1), cvm, evidence-tools
+`NonceOf`, asp-libs `check_nonce`, then the ledger in one change with every
+fixture re-recorded.

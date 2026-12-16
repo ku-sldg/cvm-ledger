@@ -82,3 +82,21 @@ args (today `check_nonce_params` is fixed empty), the way a judged event's
 args reach its companion. A nonce with no entry is ill-typed for APPR. The
 `prov:*` context merge now lives in copland-spec `Prov_Context.v` (local
 commit `eebfc89` on `feature/prov`) so evidence-tools and the CVM share it.
+
+## Answers (Will, 2026-12-16)
+
+1. **Intentional.** The CVM is the permissive runtime and will run more
+   phrases than `TypeCheck`'s typing rules allow; `typeof` is not enforced
+   by the CVM. Our phrases should nonetheless type-check, and the
+   measurement phrase should be shaped so the nonce is not passed to each
+   measurement ASP while still being signed alongside them.
+   *Design response:* `lseq (bseq left_path (asp SIG) (prov M)) SIG` over
+   `nonce_evt 1`; the inner `SIG` parks the nonce (the one built-in EXTEND
+   InAll phrase, since there is no identity phrase), `prov M` runs on the
+   empty side, the outer `SIG` signs both. `tc_extend_in_none` is not
+   relaxed; no session declares a measurement ASP InAll; the ledger keeps
+   its pre-run `check_term_typed`.
+2. **Agreed: `check_nonce` becomes `EXTEND 1`.** The hard-coded REPLACE in
+   `tc_appr_nonce` changes to `EXTEND 1`. The type stays fixed by the spec;
+   clients do not specify a custom evidence type for a built-in appraisal
+   ASP. This agrees with the CVM's `well_formed_context`.
