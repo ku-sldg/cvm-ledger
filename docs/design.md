@@ -752,3 +752,9 @@ nice-to-have, not asked for.
 copland-spec (`nonce_args`, `tc_appr_nonce` to EXTEND 1), cvm, evidence-tools
 `NonceOf`, asp-libs `check_nonce` and `nonce_hold`, then the ledger in one
 change with every fixture re-recorded.
+
+Landed locally 2026-12-16 (unpushed): copland-spec `4c0eef9` and cvm
+`d5a8e94`. The session JSON key is `Nonce_Args`; a session without it reads as
+an empty map, so APPR over a nonce is ill-typed until the requester fills it.
+APPR over `nonce_evt 1` was confirmed with TypeCheck to type only when
+`Nonce_Args` holds id 1 and `check_nonce` is `EXTEND 1`.
