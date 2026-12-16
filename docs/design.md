@@ -231,6 +231,8 @@ show      <abid2>           -> verdict and prov view
 
 - Nonce redesign (section 14): requester-issued `nonce_evt`, nonce goldens
   in `GlobalContext`, `check_nonce`, verified extraction. Design only.
+- Restoring `CPY` (an identity phrase) to Copland, so the nonce can sit
+  aside without the `nonce_hold` ASP and its slot (section 14).
 - Verdicts JSON shape: interim is the pydantic dump of `Verdict` and
   `ComponentResult`, marked unstable.
 - Unsigned judged bundles under `--no-publish`. Until decided,
@@ -620,20 +622,22 @@ here is built. Will's answers to the two type-system questions
   challenge: `sig` signs over the slot and `prov:input:evidence` digests it.
   A remote challenger later is the same design with another party drawing
   the bytes; deferred.
-- **The measurement term is `lseq (bseq left_path (asp SIG) (prov M)) SIG`.**
-  The nonce goes left, where the inner `SIG` (EXTEND InAll) signs it and
-  retains it beneath its signature; `prov M` runs on the empty right side,
-  so no measurement ASP receives the nonce; the outer `SIG` signs the
-  nonce alongside the measurements. Will asked for exactly this: the nonce
-  not passed to each measurement ASP, yet signed with them. The inner
-  `SIG` is there because the term language has no identity phrase: it is
-  the one built-in EXTEND InAll phrase that keeps its input, so it is what
-  parks the nonce. One extra `sig` slot and one extra `sig_appr` at
-  appraisal; a future identity phrase would remove both. No
-  `generate_nonce` event. The package's key is the nonce bytes. Confirmed
-  with the rebuilt `TypeCheck` on the l1a protocol (2026-12-16): this term
-  types over `nonce_evt 1`; the naive `lseq (prov M) SIG` over the same
-  input is refused.
+- **The measurement term is `lseq (bseq left_path (asp nonce_hold) (prov M)) SIG`.**
+  One `SIG` over the whole bundle. The nonce goes left into `nonce_hold`,
+  a `ledger-asps` ASP declared `EXTEND 1 InAll` whose output is a fixed
+  marker and whose companion is the always-pass `magic_appr`; it retains
+  the nonce beneath its slot. `prov M` runs on the empty right side, so no
+  measurement ASP receives the nonce, and `SIG` signs the nonce alongside
+  the measurements. `nonce_hold` exists only because the term language has
+  no identity phrase; it is `CPY` as a process. Cost: one slot and one
+  companion row per package. *Decided 2026-12-16:* proceed with
+  `nonce_hold`; re-evaluate restoring `CPY` to Copland later, which would
+  remove the slot, the binary and the manifest entry with no other change
+  to this design. No `generate_nonce` event. The package's key is the
+  nonce bytes. Confirmed with the rebuilt `TypeCheck` on the l1a protocol:
+  this term types over `nonce_evt 1` to
+  `sig (split (nonce_hold (nonce_evt 1)) (prov-stack … M))`; the naive
+  `lseq (prov M) SIG` over the same input is refused.
 - **The appraisal input is `split (nonce_evt k) judged`**, the appraiser's
   fresh challenge beside the judged package, RawEv the nonce followed by
   the judged bytes. The term is `lseq (bseq both_paths (asp hashevidence) APPR) SIG`
@@ -725,7 +729,7 @@ freshness result.
 | cvm | one line in `invoke_APPR'`: look up, then `invoke_ASP` with the found args. `cvm_evidence_type` holds since `eval` reads the same context. |
 | copland-evidence-tools | the codec via the spec; `NonceOf`. |
 | copland-manifest-tools | nothing; it already adds `check_nonce` for a nonce. |
-| asp-libs | `check_nonce` in the `ledger-asps` set. |
+| asp-libs | `check_nonce` and `nonce_hold` in the `ledger-asps` set. |
 | cvm-ledger | request shapes, `nonce_args` construction, key by extraction, the three audit checks, `prov:input` digest check, fixtures re-recorded. |
 
 ### typeof versus eval: settled
@@ -736,8 +740,9 @@ discipline, and it is not enforced by the CVM. Two consequences for the
 ledger. Every phrase the ledger writes must type-check, enforced by the
 ledger's own pre-run `check_term_typed`, which stays. And the measurement
 phrase is shaped so the nonce reaches no measurement ASP (above): with
-the nonce on the inner `SIG`'s side and `prov M` on the empty side, HAMR's
-`bseq both_paths` chains of InNone ASPs type exactly as they do today.
+the nonce held on `nonce_hold`'s side and `prov M` on the empty side,
+HAMR's `bseq both_paths` chains of InNone ASPs type exactly as they do
+today.
 `tc_extend_in_none` is not relaxed and no session declares a measurement
 ASP InAll. The `typeof`-implies-`eval` soundness theorem remains a
 nice-to-have, not asked for.
@@ -745,5 +750,5 @@ nice-to-have, not asked for.
 ### Order
 
 copland-spec (`nonce_args`, `tc_appr_nonce` to EXTEND 1), cvm, evidence-tools
-`NonceOf`, asp-libs `check_nonce`, then the ledger in one change with every
-fixture re-recorded.
+`NonceOf`, asp-libs `check_nonce` and `nonce_hold`, then the ledger in one
+change with every fixture re-recorded.
