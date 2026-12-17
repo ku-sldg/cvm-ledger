@@ -15,6 +15,14 @@ It does not resolve artifact descriptions to measurement targets, parse HAMR
 reports, or know about `artifacts.yaml`. That is offline tooling, built
 separately, whose output is a protocol directory (section 3).
 
+**Appraisal happens only inside the CVM** (decided 2026-12-17). Every
+judgement of evidence against an expectation is an `APPR` companion run by
+the CVM and read back through the verified summary. The ledger archives,
+checks that what it archived is what a package's signed bytes say (hashes
+of its own blobs, slot layout, the issued nonce), and refuses what does not
+fit; it never compares a measured value to a golden itself, not even a
+digest it could recompute.
+
 Dependencies: Python 3.11, pydantic, immudb-py, the built `cvm`, the ASP
 binaries, and copland-evidence-tools for the verified per-target summary and
 the evidence-type check (its `TypeCheck` action; branch
@@ -237,13 +245,14 @@ show      <abid2>           -> verdict and prov view
 - *Done locally 2026-12-16:* the nonce redesign (section 14) and `CPY`,
   across copland-spec, cvm, copland-manifest-tools, copland-evidence-tools,
   asp-libs and this ledger.
-- A canonical-digest printer in the tooling, so the ledger can recompute
-  the four `prov:input` digests from the archived inputs and compare them
-  to the signed slots (section 14, "input digests"). The CVM digests
+- *Deferred 2026-12-17:* a canonical-digest printer in the tooling, so the
+  archived inputs' digests can be compared to the signed `prov:input`
+  slots (section 14, "input digests"). The CVM digests
   `to_string (JSON_canonicalize (to_JSON x))` of the *parsed* input, which
   re-serializes defaults (`Nonce_Args: {}`), so Python's canonical JSON
-  does not reproduce it. Proposed: a `cvm` flag that prints the request's
-  `Prov_Static`.
+  does not reproduce it. Whatever form it takes, the comparison itself is
+  the CVM's (section 1): the printer would only supply goldens for the
+  `prov:input` companions, never a check the ledger runs.
 - Verdicts JSON shape: interim is the pydantic dump of `Verdict` and
   `ComponentResult`, marked unstable.
 - Unsigned judged bundles under `--no-publish`. Until decided,
@@ -797,15 +806,15 @@ the judged key), `bless`, `show`, `backup`, the post-merge local appraisal
 archived request's initial nonce to the extracted slot would add nothing to
 the key definition, which is the signed bytes; left out.
 
-Still needed, and not nonce-specific: **the session is the one signed
-over.** The appraiser's `prov:input:session` slot (present again since the
-appraisal term carries `prov`) is the canonical digest of its session. The
-ledger does not yet compare that slot to the archived session's digest;
-this design needs that check (and so does section 13's "archived term is
-the one that ran"). Recompute the four `prov:input` digests from the
-archived manifest, session, term and evidence and compare to the signed
-slots, at publish and on merge; this needs the canonical-digest printer
-(section 10).
+Deferred, and not nonce-specific: **the session is the one signed over.**
+The appraiser's `prov:input:session` slot (present again since the
+appraisal term carries `prov`) is the canonical digest of its session.
+Nothing yet ties that slot to the archived session (nor, for section 13,
+the archived term to the one that ran). When this is built it is an
+appraisal, so it runs in the CVM: the archived inputs' canonical digests
+become the goldens of the `prov:input` companions in a later appraisal
+run, which needs the canonical-digest printer (section 10). The ledger
+will not recompute and compare the digests itself (section 1).
 
 ### Changes outside cvm-ledger
 
@@ -870,9 +879,12 @@ test re-recorded, ledger `appraisal_term` and its synthetic shapes).
   value can never match. The ledger gives that one slot the judged
   package's own value as its golden (`PER_RUN_INPUTS`; the CVM judges every
   event) and leaves it out of `golden_provenance.targets`. Its real check,
-  the archived request's digest against the signed slot, waits on the
-  canonical-digest printer (section 10). The other three input digests
-  are still judged against the reference, as before.
+  the archived request's digest against the signed slot, is deferred with
+  the canonical-digest printer (section 10) and will be a CVM appraisal
+  when built. Mapping `prov:input` to `magic_appr` and checking the
+  archived blobs in the ledger instead was considered and declined: that
+  would be appraisal outside the CVM (section 1). The other three input
+  digests are still judged against the reference, as before.
 - **The appraisal package had no provenance.** The first cut of the
   appraisal term here had no `prov`, so the appraiser's inputs (session
   with `Nonce_Args`, goldens, manifest, term) and the meaning of its
