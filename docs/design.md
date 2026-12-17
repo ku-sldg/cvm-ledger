@@ -652,10 +652,23 @@ and extraction reads the convention slot rather than walking the package.
   bytes.
 - **The appraisal input is `split (nonce_evt 2) judged`**, the appraiser's
   fresh challenge beside the judged package, RawEv the nonce followed by
-  the judged bytes. The term is `lseq (bseq both_paths (asp hashevidence) APPR) SIG`
-  with no nonce block. `hashevidence` binds the appraiser's challenge as
-  well as the judged package. The package types to
-  `sig (split (hashevidence …) (split (check_nonce (nonce_evt 2)) (appr judged)))`.
+  the judged bytes. The term is
+  `lseq (bseq both_paths (prov (asp hashevidence)) APPR) SIG` with no nonce
+  block. `hashevidence` binds the appraiser's challenge as well as the
+  judged package, and `prov` around it puts the appraiser's own provenance
+  into the signed bytes: executor and version, the digests of the four
+  inputs it ran with (its manifest, its session including `Nonce_Args`,
+  its term, and the challenge beside the judged package with the goldens
+  injected), and the digest of the `hashevidence` binary. Without it the
+  appraisal's goldens, session and term would rest on the archive alone,
+  while section 13 relies on the appraiser's block recording its inputs
+  (the first cut of this section dropped the block; restored 2026-12-17).
+  The package types to `sig (split P (split (check_nonce (nonce_evt 2)) (appr judged)))`
+  where `P` is the provenance block over the binding: in RawEv order
+  `self`, `version`, the four `input:*` digests, `prov:asp hashevidence`,
+  the digest; confirmed with `TypeCheck` (28 slots on `l1a`, the nonce at
+  slot 10). `prov` over the whole `bseq` types to the same slots but nests
+  the binding under the stack's split, so the block sits on the left.
 - **Nonce goldens live in the context.** `GlobalContext` gains
   `nonce_args : Map N_ID ASP_ARGS`. APPR on `nonce_evt n` looks up `n` and
   emits `check_nonce` with those args, exactly as it hands a judged event's
@@ -723,21 +736,26 @@ package of any other shape is refused, which is already the ledger's stance.
 
 Before answering it checks that the package has a denotation at its raw
 length (the spec's `evt_stack_denotation_size`), that the normalized type is
-one of the two convention shapes, and that the session types `sig`,
-`hashevidence` and `check_nonce` as EXTEND 1, REPLACE 1 and EXTEND 1. Those
-three entries fix the slot positions:
+one of the two convention shapes, and that the session types `sig` and
+`check_nonce` as EXTEND 1. Those entries fix the slot positions:
 
 | Package | Normalized type | Raw layout | Nonce slot |
 |---|---|---|---|
 | measurement | `sig (split (nonce_evt n) X)` | sig, nonce, X… | 1 |
-| appraisal | `sig (split (hashevidence …) (split (check_nonce (nonce_evt k)) (appr judged)))` | sig, digest, verdict, nonce, … | 3 |
+| appraisal | `sig (split L (split (check_nonce (nonce_evt k)) Y))` | sig, L…, verdict, nonce, … | 2 + \|L\| |
+
+`L` is the appraisal's left branch, the provenance block over the binding
+digest; the extractor does not walk it, it takes its size `|L|` from the
+denotation (`evt_stack_denotation_size`), so a change to the block moves
+the slot without touching the extractor. (Until 2026-12-17 the left branch
+was pinned to a bare REPLACE-1 digest and the slot to 3.)
 
 What is verified: two lemmas in copland-spec, one per shape, that under the
 denotation and those session entries the raw evidence decomposes as
-`sig :: nonce :: rest` or `sig :: digest :: verdict :: nonce :: rest`. The
-extractor returns the slot the lemmas name, so "these bytes are the signed
-nonce" rests on the spec's denotation relation, not on Python slot
-arithmetic. Since no ASP produces a `nonce_evt` type, every nonce in a
+`sig :: nonce :: rest` or `sig :: l ++ verdict :: nonce :: rest` with
+`length l` the denotation of `L`. The extractor returns the slot the lemmas
+name, so "these bytes are the signed nonce" rests on the spec's denotation
+relation, not on Python slot arithmetic. Since no ASP produces a `nonce_evt` type, every nonce in a
 package is initial evidence, and with pinned shapes each position is one
 nonce; there is no second occurrence to reconcile. A third package
 convention would get a third shape and lemma; the general slot-labelling
@@ -780,18 +798,20 @@ archived request's initial nonce to the extracted slot would add nothing to
 the key definition, which is the signed bytes; left out.
 
 Still needed, and not nonce-specific: **the session is the one signed
-over.** The appraiser's `prov:input:session` slot is the canonical digest of
-its session. The ledger does not yet compare that slot to the archived
-session's digest; this design needs that check (and so does section 13's
-"archived term is the one that ran"). Recompute the four `prov:input`
-digests from the archived manifest, session, term and evidence and compare
-to the signed slots, at publish and on merge.
+over.** The appraiser's `prov:input:session` slot (present again since the
+appraisal term carries `prov`) is the canonical digest of its session. The
+ledger does not yet compare that slot to the archived session's digest;
+this design needs that check (and so does section 13's "archived term is
+the one that ran"). Recompute the four `prov:input` digests from the
+archived manifest, session, term and evidence and compare to the signed
+slots, at publish and on merge; this needs the canonical-digest printer
+(section 10).
 
 ### Changes outside cvm-ledger
 
 | Repo | Change |
 |---|---|
-| copland-spec | `GlobalContext.nonce_args` and its codec; `appr_procedure'` and the event list look up the args; `tc_appr_nonce` takes the lookup as a premise and its hard-coded `check_nonce` type is `EXTEND 1` (landed, `4c0eef9`). `CPY` restored: `ASP` constructor, identity `eval`, `tc_cpy`, events, JSON codec. `Nonce_Extract.v`: `nonce_slot` and the two shape lemmas. |
+| copland-spec | `GlobalContext.nonce_args` and its codec; `appr_procedure'` and the event list look up the args; `tc_appr_nonce` takes the lookup as a premise and its hard-coded `check_nonce` type is `EXTEND 1` (landed, `4c0eef9`). `CPY` restored: `ASP` constructor, identity `eval`, `tc_cpy`, events, JSON codec. `Nonce_Extract.v`: `nonce_slot` and the two shape lemmas; the appraisal shape takes the left branch's size from the denotation (2026-12-17). |
 | cvm | `invoke_APPR'` looks up the args (landed, `d5a8e94`). `CPY` in ASP dispatch, evidence unchanged. |
 | copland-evidence-tools | the codecs via the spec; `NonceSlot`. |
 | copland-manifest-tools | nothing; it already adds `check_nonce` for a nonce. |
@@ -839,7 +859,9 @@ deleted); the ledger (landed 2026-12-16 in one change: `runs.draw_nonce`,
 built-in companion in the layout, `NonceInfo` / `derive_bid` and the nonce
 half of `describe_package` gone; 96 tests green including the five
 real-CVM smoke tests; the repo holds no recorded ledgers, so nothing else
-was re-recorded).
+was re-recorded); appraisal `prov` restored 2026-12-17 (copland-spec
+`Nonce_Extract.v` appraisal shape generalized, copland-evidence-tools cram
+test re-recorded, ledger `appraisal_term` and its synthetic shapes).
 
 ### Found while landing the ledger
 
@@ -851,6 +873,13 @@ was re-recorded).
   the archived request's digest against the signed slot, waits on the
   canonical-digest printer (section 10). The other three input digests
   are still judged against the reference, as before.
+- **The appraisal package had no provenance.** The first cut of the
+  appraisal term here had no `prov`, so the appraiser's inputs (session
+  with `Nonce_Args`, goldens, manifest, term) and the meaning of its
+  verdict bytes were archived but not signed, contrary to what section 13
+  assumes of an appraisal. Fixed 2026-12-17 by `prov (asp hashevidence)`
+  in the term (decision above); the extractor's appraisal shape was
+  generalized to take the left branch's size from the denotation.
 - **ASP args compare structurally.** The type checker inside `APPSUMM`
   equates the package's `check_nonce` args with `check_nonce_params
   (Nonce_Args ![ n ])` as JSON objects, key order included. The ledger
