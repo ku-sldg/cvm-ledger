@@ -122,8 +122,9 @@ def test_inject_goldens_covers_every_judged_event(proto):
 
 def test_appraisal_term_shape():
     t = appraisal_term()
-    assert term_constructors(t) == {"APPR", "SIG", "ASPC", "asp", "bseq", "lseq"}  # no nonce ASP, no prov block
+    assert term_constructors(t) == {"APPR", "SIG", "ASPC", "asp", "bseq", "lseq", "prov"}  # no nonce ASP
     assert [b["ASP_ID"] for b in iter_aspc_bodies(t)] == ["hashevidence"]
+    assert t["TERM_BODY"][0]["TERM_BODY"][1]["TERM_CONSTRUCTOR"] == "prov"  # the appraiser's inputs are signed
 
 
 def test_appraisal_inputs_are_the_nonce_beside_the_judged_package_under_two_keys():

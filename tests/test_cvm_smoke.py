@@ -11,7 +11,7 @@ import pytest
 
 from cvm_ledger.cli import main
 from cvm_ledger.config import CvmConfig
-from cvm_ledger.ledger import FileLedger
+from cvm_ledger.ledger import FileLedger, slot_layout
 
 from helpers import FIXTURES, bare_protocol_dir
 
@@ -94,6 +94,10 @@ def test_attest_and_appraise_against_the_blessing(env, capsys):
     assert {c["targ_id"] for c in json.loads(led.blobs.get(arec.verdict.components_blob))} >= {"nonce_1", "nonce_2"}
     assert arec.golden_provenance[0].ref == f"blessing/{ref}" and env["edited_targ"] in arec.golden_provenance[0].targets
     assert arec.verdict.interpreter == "verified-summary" and arec.signature.asp == "sig"
+    apkg = led.blobs.package(arec)
+    slots = [sp.asp for sp in slot_layout(apkg[1], led.blobs.request_input(arec, "session"))]
+    assert slots[:9] == ["sig", "prov:self", "prov:version"] + ["prov:input"] * 4 + ["prov:asp", "hashevidence"]  # the appraiser's inputs are signed
+    assert slots[9:11] == ["check_nonce", "<nonce_evt>"] and len(apkg[0]["RawEv"]) == len(slots)
 
     with open(env["editable"], "a") as f:
         f.write("\n-- edited after the blessing\n")

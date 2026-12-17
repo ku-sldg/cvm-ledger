@@ -64,8 +64,9 @@ UNJUDGED_BY_GOLDEN = SIG_ASPS  # sig_appr takes no golden; nonces are judged thr
 
 def appraisal_term() -> dict:
     """`hashevidence` binds this run's nonce and the judged package in one
-    digest beside their appraisal, under the signature."""
-    return lseq(bseq("both_paths", asp("hashevidence", {}), APPR), SIG)
+    digest beside their appraisal, under the signature; `prov` around it
+    signs the appraiser's own inputs (session with `Nonce_Args`, goldens)."""
+    return lseq(bseq("both_paths", runs.prov(asp("hashevidence", {})), APPR), SIG)
 
 
 def nonce_args(judged_key: bytes, own: bytes) -> dict:

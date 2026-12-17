@@ -69,11 +69,20 @@ def term_targets(term):
 def expected_et(term, evidence_et, session, signed=True, prov=True):
     """The evidence type the synthetic CVM gives `term` over `evidence_et`:
     the ledger's two shapes, `sig (split <nonce> (prov M))` and
-    `sig (split (hashevidence e) (appr e))` for `e = split (nonce_evt 2) judged`."""
+    `sig (split (prov (hashevidence e)) (appr e))` for `e = split (nonce_evt 2) judged`."""
     if "APPR" in term_constructors(term):
         hev = _evt("hashevidence", {}, evidence_et)
+        if prov:
+            hev = _prov_stack(_evt("prov:asp", {"asp": "hashevidence"}, hev))
         return _evt("sig", {}, _split(hev, appraise_et(evidence_et, session["Session_Context"])))
     return synth_package(term_targets(term), signed, prov, evidence_et)
+
+
+def _prov_stack(measured):
+    """The executor's prov slots over `measured`, in the CVM's slot order."""
+    for which in reversed(("manifest", "session", "term", "evidence")):
+        measured = _evt("prov:input", {"input": which}, measured)
+    return _evt("prov:self", {}, _evt("prov:version", {}, measured))
 
 
 def relabel_target(et, old, new):
@@ -109,9 +118,7 @@ def synth_package(targets, signed=True, prov=True, input_et=None):
         node = _evt(asp_id, {"asp_targid": targ, **args}, measured)
         measured = _evt("prov:asp", {"asp": asp_id}, node) if prov else node
     if prov:
-        for which in reversed(("manifest", "session", "term", "evidence")):
-            measured = _evt("prov:input", {"input": which}, measured)
-        measured = _evt("prov:self", {}, _evt("prov:version", {}, measured))
+        measured = _prov_stack(measured)
     et = _split(input_et or nonce_evt(MEASUREMENT_NONCE_ID), measured)
     if signed:
         et = _evt("sig", {}, et)
