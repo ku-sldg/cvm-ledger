@@ -21,7 +21,9 @@ the CVM and read back through the verified summary. The ledger archives,
 checks that what it archived is what a package's signed bytes say (hashes
 of its own blobs, slot layout, the issued nonce), and refuses what does not
 fit; it never compares a measured value to a golden itself, not even a
-digest it could recompute.
+digest it could recompute. Producing a golden is not appraisal: copying a
+signed slot of the reference, or having the verified tool digest a document
+(section 15), is how the ledger states an expectation; the CVM judges it.
 
 Dependencies: Python 3.11, pydantic, immudb-py, the built `cvm`, the ASP
 binaries, and copland-evidence-tools for the verified per-target summary and
@@ -245,14 +247,12 @@ show      <abid2>           -> verdict and prov view
 - *Done locally 2026-12-16:* the nonce redesign (section 14) and `CPY`,
   across copland-spec, cvm, copland-manifest-tools, copland-evidence-tools,
   asp-libs and this ledger.
-- *Deferred 2026-12-17:* a canonical-digest printer in the tooling, so the
-  archived inputs' digests can be compared to the signed `prov:input`
-  slots (section 14, "input digests"). The CVM digests
+- *Superseded 2026-12-18 by section 15:* the canonical-digest printer is
+  copland-evidence-tools' `ProvDigest` action, used only to produce goldens
+  for the `prov:input` companions. The CVM digests
   `to_string (JSON_canonicalize (to_JSON x))` of the *parsed* input, which
   re-serializes defaults (`Nonce_Args: {}`), so Python's canonical JSON
-  does not reproduce it. Whatever form it takes, the comparison itself is
-  the CVM's (section 1): the printer would only supply goldens for the
-  `prov:input` companions, never a check the ledger runs.
+  does not reproduce it; the tool runs the spec's own definition.
 - Verdicts JSON shape: interim is the pydantic dump of `Verdict` and
   `ComponentResult`, marked unstable.
 - Unsigned judged bundles under `--no-publish`. Until decided,
@@ -806,15 +806,13 @@ the judged key), `bless`, `show`, `backup`, the post-merge local appraisal
 archived request's initial nonce to the extracted slot would add nothing to
 the key definition, which is the signed bytes; left out.
 
-Deferred, and not nonce-specific: **the session is the one signed over.**
-The appraiser's `prov:input:session` slot (present again since the
-appraisal term carries `prov`) is the canonical digest of its session.
-Nothing yet ties that slot to the archived session (nor, for section 13,
-the archived term to the one that ran). When this is built it is an
-appraisal, so it runs in the CVM: the archived inputs' canonical digests
-become the goldens of the `prov:input` companions in a later appraisal
-run, which needs the canonical-digest printer (section 10). The ledger
-will not recompute and compare the digests itself (section 1).
+Not nonce-specific: **the session is the one signed over.** The
+appraiser's `prov:input:session` slot (present again since the appraisal
+term carries `prov`) is the canonical digest of its session. For a judged
+measurement, section 15 ties each `input:*` slot to a chosen document
+inside the appraisal run. For a stored appraisal package nothing yet ties
+its own four slots to its archived inputs; an audit run of the same form
+would, and is not built.
 
 ### Changes outside cvm-ledger
 
@@ -879,12 +877,11 @@ test re-recorded, ledger `appraisal_term` and its synthetic shapes).
   value can never match. The ledger gives that one slot the judged
   package's own value as its golden (`PER_RUN_INPUTS`; the CVM judges every
   event) and leaves it out of `golden_provenance.targets`. Its real check,
-  the archived request's digest against the signed slot, is deferred with
-  the canonical-digest printer (section 10) and will be a CVM appraisal
-  when built. Mapping `prov:input` to `magic_appr` and checking the
-  archived blobs in the ledger instead was considered and declined: that
-  would be appraisal outside the CVM (section 1). The other three input
-  digests are still judged against the reference, as before.
+  the archived request's digest against the signed slot, is section 15:
+  the verified tool digests the archived request evidence and the CVM
+  judges the slot against it. Mapping `prov:input` to `magic_appr` and
+  checking the archived blobs in the ledger instead was considered and
+  declined: that would be appraisal outside the CVM (section 1).
 - **The appraisal package had no provenance.** The first cut of the
   appraisal term here had no `prov`, so the appraiser's inputs (session
   with `Nonce_Args`, goldens, manifest, term) and the meaning of its
@@ -901,3 +898,61 @@ test re-recorded, ledger `appraisal_term` and its synthetic shapes).
   copies the args into the package in the order the archive holds. Noted
   for Will: object equality in the type system should be modulo
   canonicalization.
+
+## 15. Input goldens from the verified tool (decided 2026-12-18)
+
+A `prov:input` golden is the canonical digest, computed by
+copland-evidence-tools from the spec's own `canonical_string`, of a
+document the ledger chooses. The ledger never computes a digest and never
+copies one from a reference package; it chooses the document, and the
+choice fixes what a pass means. The comparison is `goldenbytes_appr`
+inside the appraising CVM, unchanged.
+
+| Slot | Document handed to the tool | A pass means |
+|---|---|---|
+| `input:manifest` | the reference bundle's archived manifest | the attester ran the blessed manifest |
+| `input:session` | the reference bundle's archived session | the attester ran the blessed session |
+| `input:term` | the reference bundle's archived term, as sent | the attester ran the blessed term |
+| `input:evidence` | the judged bundle's archived request evidence | the attester's input evidence was the issued nonce, as archived |
+
+The first three are the configuration check, judged against documents
+rather than against digests copied from the reference's slots (the result
+is the same bytes when the reference is honest, and a stated expectation
+when it is not). The fourth replaces the self-golden of section 14: its
+golden is derived from the archived request, not read from the slot it
+judges, so `PER_RUN_INPUTS` and the exclusion from
+`golden_provenance.targets` go. `golden_provenance` gains a second entry
+for it, `source: request`, `ref: bundle/<judged bid>`.
+
+Why not route the documents through the CVM (cvm `docs/prov_design.md`
+section 8b, the derived form of initial evidence): that is the better
+signed record, since the appraiser then signs the documents it judged
+against rather than their digests, but it changes the request shape, the
+`prov` grammar and intake, and `TypeCheck` would have to derive the same
+way. Considered 2026-12-18 and set aside to keep the core interface fixed;
+the tool route needs no change to cvm beyond importing the shared
+definition.
+
+Trust: the tool is the binary the ledger already relies on for the
+evidence type and the nonce slot, extracted from the same Rocq definitions
+the CVM runs (`canonical_string` in copland-spec `JSON_Canonical.v`, used
+by both). The hashing is the CVM's own CakeML FFI, built into the tool
+from the same stub sources. The appraiser's signed `prov:input evidence`
+covers the goldens it judged against, since they ride in the evidence
+type; an auditor recomputes them from the archived documents with the
+tool. The acid test is the real-CVM smoke run: every `input:*` component
+passes only if the tool's digest of a document equals the slot the CVM
+wrote for it.
+
+Changes: copland-spec `canonical_string`; cvm `Prov.v` imports it (no
+behaviour change); copland-evidence-tools depends on manifest-tools (the
+`Manifest` type), adds `digest_string` with the CVM's hash stubs, and the
+`ProvDigest` action; the ledger adds `Summarizer.prov_digests`, builds the
+four input goldens from the chosen documents in `appraise`, recomputes
+them on merge and requires the archived appraisal request to carry them.
+
+Open: an audit run over a stored appraisal package (its four inputs are
+archived too) would tie the appraiser's own slots to its archive the same
+way; and a link to an earlier attestation in the issued evidence (a
+blessing bid beside the nonce) would make `input:evidence` carry the
+reference the run was provisioned against. Neither is built.
