@@ -17,6 +17,7 @@ from cvm_ledger.appraise import (
     attest,
     goldens_of,
     goldens_used,
+    injected_goldens,
     inject_goldens,
     interpret,
     publish_appraisal,
@@ -156,6 +157,7 @@ def test_appraise_passes_an_unchanged_measurement(proto, config, ledger, summ):
     assert rec.inputs[0].binding_hash == hashlib.sha256(bytes.fromhex(rec.bid) + judged_raw).hexdigest()
     assert rec.golden_provenance[0].source == "blessing" and rec.golden_provenance[0].ref == f"blessing/{r1.bid}"
     assert rec.golden_provenance[0].targets == sorted(ALL_KEYS - {"input:evidence"})
+    assert rec.golden_provenance[1].model_dump(exclude_none=True) == {"source": "request", "ref": f"bundle/{r2.bid}", "targets": ["input:evidence"]}
     assert rec.verdict.components_blob is not None and rec.signature.asp == "sig"
     # the request as sent: the appraisal term over the judged package with goldens, under the judged session
     manifest, request = client.requests[-1]
@@ -190,16 +192,16 @@ def test_appraise_refusals(proto, config, ledger, summ):
     client = SynthClient(TARGETS)
     r1 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     with pytest.raises(LedgerError, match="no blessing"):
-        run_appraisal(client, ledger, r1.bid)
+        run_appraisal(client, ledger, r1.bid, summ)
     with pytest.raises(LedgerError, match="its own reference"):
-        run_appraisal(client, ledger, r1.bid, against=r1.bid)
+        run_appraisal(client, ledger, r1.bid, summ, against=r1.bid)
     bless(ledger, config, r1.bid)
     r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     rec, _ = appraise(client, ledger, config, summ, r2.bid)
     with pytest.raises(LedgerError, match="only measurements are appraised"):
-        run_appraisal(client, ledger, rec.bid)
+        run_appraisal(client, ledger, rec.bid, summ)
     with pytest.raises(LedgerError, match="not in the ledger"):
-        run_appraisal(client, ledger, "0" * 64)
+        run_appraisal(client, ledger, "0" * 64, summ)
 
 
 def test_a_reference_without_a_target_fails_that_target(proto, config, ledger, summ, tmp_path):
@@ -207,8 +209,28 @@ def test_a_reference_without_a_target_fails_that_target(proto, config, ledger, s
     client = SynthClient(TARGETS)
     r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     rec, _ = appraise(client, ledger, config, summ, r2.bid)
-    assert [(f.targ_id, f.reason) for f in rec.verdict.failing] == [("b_targ", "mismatch")]
+    # the reference's term is not the judged run's either: its digest is the input:term golden
+    assert [(f.targ_id, f.reason) for f in rec.verdict.failing] == [("input:term", "mismatch"), ("b_targ", "mismatch")]
     assert rec.golden_provenance[0].targets == sorted(ALL_KEYS - {"input:evidence"})  # asked for; the reference had no answer
+
+
+def test_appraise_fails_a_judged_run_under_another_manifest(proto, config, ledger, summ, tmp_path):
+    """The input:* goldens are the verified tool's digests of the reference's
+    documents (design §15): a run under a changed manifest fails that slot,
+    and its own archived request evidence is its input:evidence golden."""
+    provision(ledger, config, proto)
+    other = synth_protocol_dir(tmp_path / "other" / "l1a", TARGETS)
+    manifest = json.loads((other / "manifest.json").read_text())
+    manifest["ASPS"].append("extra_asp")
+    (other / "manifest.json").write_text(json.dumps(manifest))
+    client = SynthClient(TARGETS)
+    r2 = publish_measurement(run_measurement(client, ProtocolDir.load(other), FakeSummarizer()), ledger, config, FakeSummarizer())
+    rec, components = appraise(client, ledger, config, summ, r2.bid)
+    assert [(f.targ_id, f.reason) for f in rec.verdict.failing] == [("input:manifest", "mismatch")]
+    assert all(c.passed for c in components if c.targ_id in ("input:session", "input:term", "input:evidence"))
+    _manifest, request = client.requests[-1]
+    goldens = injected_goldens(request["EVIDENCE"][1])
+    assert goldens["input:evidence"] == summ.prov_digests({}, {}, {}, ledger.blobs.request_input(r2, "evidence"))["evidence"]
 
 
 def test_a_broken_nonce_source_is_an_incident_and_taints_the_reference(proto, config, ledger, summ, monkeypatch):
@@ -238,7 +260,7 @@ def test_appraisal_bundle_dir_round_trips_through_publish(proto, config, ledger,
     r1 = provision(ledger, config, proto)
     client = SynthClient(TARGETS, drift={"b_targ"})
     r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
-    bundle = run_appraisal(client, ledger, r2.bid, against=r1.bid)
+    bundle = run_appraisal(client, ledger, r2.bid, summ, against=r1.bid)
     assert bundle.meta.role == "appraisal" and bundle.meta.judged == r2.bid and bundle.meta.against == f"bundle/{r1.bid}"
     components = interpret(bundle, summ)
     assert [c.targ_id for c in components if not c.passed] == ["b_targ"]
@@ -265,7 +287,7 @@ def test_publish_refuses_an_appraisal_whose_judged_bundle_is_elsewhere(proto, co
     r1 = provision(ledger, config, proto)
     client = SynthClient(TARGETS)
     r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
-    bundle = run_appraisal(client, ledger, r2.bid)
+    bundle = run_appraisal(client, ledger, r2.bid, summ)
     other = FileLedger(tmp_path / "other")
     with pytest.raises(LedgerError, match="not in the ledger"):
         publish_appraisal(bundle, other, config, summ)
@@ -275,9 +297,12 @@ def test_verified_summarizer_fails_closed_without_the_binary(proto, config, ledg
     r1 = provision(ledger, config, proto)
     client = SynthClient(TARGETS)
     r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
-    bundle = run_appraisal(client, ledger, r2.bid)
+    missing = VerifiedSummarizer("/nonexistent/copland_evidence_tools")
+    with pytest.raises(LedgerError, match="input goldens: .*not found"):  # the input goldens need the tool before the run
+        run_appraisal(client, ledger, r2.bid, missing)
+    bundle = run_appraisal(client, ledger, r2.bid, FakeSummarizer())
     with pytest.raises(SummaryError, match="not found"):
-        interpret(bundle, VerifiedSummarizer("/nonexistent/copland_evidence_tools"))
+        interpret(bundle, missing)
     with pytest.raises(LedgerError, match="role is measurement"):
         interpret(run_measurement(client, proto, FakeSummarizer()), FakeSummarizer())
 

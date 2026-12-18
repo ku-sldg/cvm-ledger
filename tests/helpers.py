@@ -13,6 +13,7 @@ from cvm_ledger.common import CHECK_NONCE_ASP, MEASUREMENT_NONCE_ID, NONCE_EVT, 
 from cvm_ledger.copland import bare_term, iter_aspc_bodies, nonce_evt
 from cvm_ledger.cvm import CvmClient
 from cvm_ledger.ledger import rawev_bytes, slot_layout
+from cvm_ledger.common import canonical_json
 from cvm_ledger.runs import term_constructors
 from cvm_ledger.summarizer import Component, Summarizer, SummaryError, component_id, decode_verdict
 
@@ -130,6 +131,11 @@ def slot_key(sp):
     return component_id(sp.asp, sp.args) or sp.asp
 
 
+def fake_digest(doc):
+    """The synthetic CVM's prov:input value for a request document, and the fake tool's digest of it."""
+    return hashlib.sha256(canonical_json(doc)).digest()
+
+
 def measured_value(key, drift=()):
     """The bytes a synthetic ASP reports for `key`; drifted keys report a second version."""
     if key == "version":
@@ -143,23 +149,28 @@ def input_nonces(evidence, session):
     return {sp.nonce_id: raw[sp.start] for sp in slot_layout(evidence[1], session) if sp.asp == NONCE_EVT}
 
 
-def fill_rawev(et, session, nonces, drift=(), binding=None):
-    """RawEv per slot of `et`: nonces by id, the binding, verdicts, measured values."""
+def fill_rawev(et, session, nonces, drift=(), binding=None, inputs=None, judged_inputs=None):
+    """RawEv per slot of `et`: nonces by id, the binding, verdicts, this run's
+    input digests (`inputs`), measured values. Companions over the judged
+    run's input slots compare against `judged_inputs`, its slot bytes."""
     raw = []
     for sp in slot_layout(et, session):
         for i in range(sp.count):
+            key = slot_key(sp)
             if sp.asp == NONCE_EVT:
                 raw.append(nonces[sp.nonce_id])
             elif sp.asp == "hashevidence":
                 raw.append(binding or b"no-binding")
             elif sp.companion:
-                raw.append(verdict_bytes(sp, drift, nonces))
+                raw.append(verdict_bytes(sp, drift, nonces, judged_inputs))
+            elif key in (inputs or {}):
+                raw.append(inputs[key])
             else:
-                raw.append(measured_value(slot_key(sp), drift))
+                raw.append(measured_value(key, drift))
     return [{"RawEv": [base64.b64encode(b).decode() for b in raw]}, et]
 
 
-def verdict_bytes(sp, drift=(), nonces=None):
+def verdict_bytes(sp, drift=(), nonces=None, judged_inputs=None):
     """A synthetic appraiser: golden_b64 must equal the value the judged
     event measured ("" = pass); check_nonce compares its golden to the nonce
     it judged; sig_appr always passes."""
@@ -172,7 +183,8 @@ def verdict_bytes(sp, drift=(), nonces=None):
         return b"no golden"
     judged = sp.args.get("_judged_asp", "")
     key = component_id(judged, sp.args) or judged
-    return b"" if base64.b64decode(golden) == measured_value(key, drift) else b"mismatch"
+    actual = (judged_inputs or {}).get(key) or measured_value(key, drift)
+    return b"" if base64.b64decode(golden) == actual else b"mismatch"
 
 
 def appraise_et(et, ctx):
@@ -237,6 +249,10 @@ class FakeSummarizer(Summarizer):
                 return sp.nonce_id, base64.b64decode(payload[0]["RawEv"][sp.start])
         raise SummaryError("nonce_slot refused the evidence: no nonce slot")
 
+    def prov_digests(self, manifest, session, term, evidence):
+        return {k: base64.b64encode(fake_digest(d)).decode()
+                for k, d in (("manifest", manifest), ("session", session), ("term", term), ("evidence", evidence))}
+
     def summarize(self, response, session):
         payload = response["PAYLOAD"]
         raw = payload[0]["RawEv"]
@@ -271,8 +287,12 @@ class SynthClient(CvmClient):
         session = request["ATTESTATION_SESSION"]
         evidence = request["EVIDENCE"]
         et = expected_et(request["TERM"], evidence[1], session, self.signed, self.prov)
-        binding = None
+        inputs = {f"input:{k}": fake_digest(d) for k, d in (("manifest", manifest), ("session", session), ("term", request["TERM"]), ("evidence", evidence))}
+        binding, judged_inputs = None, None
         if "APPR" in term_constructors(request["TERM"]):
             binding = hashlib.sha256(b"".join(rawev_bytes(evidence))).digest()
-        payload = fill_rawev(et, session, input_nonces(evidence, session), drift=self.drift, binding=binding)
+            judged_et, judged_raw = evidence[1]["EvidenceT_BODY"][1], rawev_bytes(evidence)[1:]
+            judged_inputs = {slot_key(sp): judged_raw[sp.start] for sp in slot_layout(judged_et, session) if sp.asp == "prov:input"}
+        payload = fill_rawev(et, session, input_nonces(evidence, session), drift=self.drift, binding=binding,
+                             inputs=inputs, judged_inputs=judged_inputs)
         return {"TYPE": "RESPONSE", "ACTION": "RUN", "SUCCESS": True, "PAYLOAD": payload}

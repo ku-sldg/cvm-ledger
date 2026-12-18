@@ -67,10 +67,6 @@ PROV_APPR = "goldenbytes_appr"
 PROV_ASP_COMPS: Dict[str, str] = {a: PROV_APPR for a in PROV_ASP_TYPES}
 STACK_KEYS = ("self", "version")  # plus one `asp:<id>` per measured ASP id
 INPUT_KEYS = tuple(f"input:{w}" for w in PROV_INPUTS)
-# The request evidence carries the run's nonce, so its digest is never a
-# reference value; it is checked against the archived request instead, once
-# the tooling prints canonical digests (design.md §14).
-PER_RUN_INPUTS = ("input:evidence",)
 
 
 def prov_slot_name(asp_id: str, args: Optional[dict]) -> str:
@@ -260,9 +256,10 @@ class RequestFiles(BaseModel):
 
 class GoldenProvenance(BaseModel):
     """Where the goldens an appraisal compared against came from: a
-    `blessing/` or `bundle/` key whose slots were injected (`targets`), or
-    `request` digests the verifier's CVM printed over the judged bundle's
-    archived request."""
+    `blessing/` or `bundle/` key whose slots (and, for the `input:*` slots,
+    whose archived documents' digests) were injected for `targets`, or
+    `request`: the verified tool's digest of a document of the judged
+    bundle's own archived request (design.md §15)."""
 
     source: Literal["bundle", "blessing", "request"]
     ref: Optional[str] = None

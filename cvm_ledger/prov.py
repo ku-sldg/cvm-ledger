@@ -53,7 +53,7 @@ def show(ledger: Ledger, bid: str) -> Dict[str, Any]:
     later = ledger.superseded_by(bid)
     out["superseded_by"] = later.bundle_bid if later is not None else None
     out["judged_by"] = [{"bid": a.bid, "passed": a.verdict.passed if a.verdict else None,
-                         "against": [g.ref for g in a.golden_provenance or []]} for a in ledger.appraisals_of(bid)]
+                         "against": [g.ref for g in a.golden_provenance or [] if g.source != "request"]} for a in ledger.appraisals_of(bid)]
     out["incidents"] = [i.to_dict() for i in ledger.incidents_of(bid)]
     view = prov_view_of(ledger, bid)
     out["prov"] = {"values": view.values, "cvm_version": view.cvm_version, "conflicts": view.conflicts} if view else None

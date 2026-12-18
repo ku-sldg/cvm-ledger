@@ -91,7 +91,11 @@ def test_attest_and_appraise_against_the_blessing(env, capsys):
     judged_raw = b"".join(base64.b64decode(x) for x in led.blobs.package(led.get(mbid))[0]["RawEv"])
     assert arec.role == "appraisal" and arec.inputs[0].bid == mbid
     assert arec.inputs[0].binding_hash == hashlib.sha256(bytes.fromhex(abid) + judged_raw).hexdigest()
-    assert {c["targ_id"] for c in json.loads(led.blobs.get(arec.verdict.components_blob))} >= {"nonce_1", "nonce_2"}
+    comps = json.loads(led.blobs.get(arec.verdict.components_blob))
+    assert {c["targ_id"] for c in comps} >= {"nonce_1", "nonce_2"}
+    inputs = {c["targ_id"]: c["passed"] for c in comps if (c["targ_id"] or "").startswith("input:")}
+    assert inputs == {"input:manifest": True, "input:session": True, "input:term": True, "input:evidence": True}  # the tool's digests are the CVM's
+    assert arec.golden_provenance[1].source == "request" and arec.golden_provenance[1].ref == f"bundle/{mbid}"
     assert arec.golden_provenance[0].ref == f"blessing/{ref}" and env["edited_targ"] in arec.golden_provenance[0].targets
     assert arec.verdict.interpreter == "verified-summary" and arec.signature.asp == "sig"
     apkg = led.blobs.package(arec)

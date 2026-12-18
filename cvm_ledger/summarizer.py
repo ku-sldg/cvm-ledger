@@ -94,6 +94,11 @@ class Summarizer(ABC):
     def nonce_slot(self, payload: list, session: dict) -> Tuple[int, bytes]:
         """(nonce id, nonce bytes) of a package of one of the ledger's two shapes, or raise SummaryError."""
 
+    @abstractmethod
+    def prov_digests(self, manifest: dict, session: dict, term: dict, evidence: list) -> Dict[str, str]:
+        """The CVM's `prov:input` values for these four request documents, base64 by
+        `manifest`/`session`/`term`/`evidence`: the ledger's goldens for those slots."""
+
 
 class EvidenceTypeMismatch(LedgerError):
     """The packaged evidence type is not what the term and input evidence yield."""
@@ -178,6 +183,14 @@ class VerifiedSummarizer(Summarizer):
             return int(body["id"]), base64.b64decode(body["value"]["RawEv"][0])
         except (KeyError, IndexError, TypeError, ValueError) as e:
             raise SummaryError(f"nonce_slot gave no (id, value): {e}") from e
+
+    def prov_digests(self, manifest: dict, session: dict, term: dict, evidence: list) -> Dict[str, str]:
+        request = {"TYPE": "REQUEST", "ACTION": "ProvDigest", "MANIFEST": manifest, "ATTESTATION_SESSION": session,
+                   "TERM": term, "EVIDENCE": evidence}
+        body = self._call(request, "prov_digest")["PAYLOAD"]
+        if set(body) != {"manifest", "session", "term", "evidence"}:
+            raise SummaryError(f"prov_digest returned {sorted(body)}")
+        return body
 
     def summarize(self, response: dict, session: dict) -> List[Component]:
         payload = response.get("PAYLOAD")

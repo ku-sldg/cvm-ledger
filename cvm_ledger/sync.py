@@ -104,11 +104,20 @@ class Ingest:
 Lookup = Callable[[str], Optional[BundleRecord]]
 
 
+def reference_bid(rec: BundleRecord) -> str:
+    """The measurement bundle an appraisal's first golden_provenance entry names."""
+    ref = rec.golden_provenance[0].ref if rec.golden_provenance else None
+    for prefix in ("bundle/", "blessing/"):
+        if ref and ref.startswith(prefix):
+            return ref[len(prefix):]
+    raise LedgerError(f"appraisal names no reference bundle ({ref})")
+
+
 def check_bundle(rec: BundleRecord, ledger: Ledger, lookup: Lookup, summarizer: Optional[Summarizer] = None) -> None:
     """Refuse a record whose archived package does not give its fields. With a
     summarizer, the key is re-extracted, the type recomputed and a pushed
     appraisal's verdict re-read rather than believed."""
-    from .appraise import appraisal_branch, check_appraisal_inputs
+    from .appraise import appraisal_branch, check_appraisal_inputs, check_input_goldens
 
     def bad(what: str) -> LedgerError:
         return LedgerError(f"bundle {rec.bid[:16]}… does not describe its package: {what}")
@@ -154,6 +163,13 @@ def check_bundle(rec: BundleRecord, ledger: Ledger, lookup: Lookup, summarizer: 
         raise bad("the recorded binding_hash is not the package's hashevidence slot")
     if summarizer is None:
         return
+    ref = lookup(reference_bid(rec))
+    if ref is None or ref.role != "measurement":
+        raise bad("the reference the goldens came from is not a measurement in the ledger")
+    try:
+        check_input_goldens(evidence, ledger, ref, judged, summarizer)
+    except LedgerError as e:
+        raise bad(str(e)) from e
     comps = summarizer.summarize(branch, session)
     v = rec.verdict
     if v.passed != overall(comps) or v.components_total != len(comps) or \

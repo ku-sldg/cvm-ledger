@@ -33,7 +33,6 @@ from .ledger import (
     BundleRecord,
     FailingComponent,
     GoldenProvenance,
-    PER_RUN_INPUTS,
     InputRef,
     Ledger,
     Verdict,
@@ -56,7 +55,7 @@ from .runs import (
     request_files,
     run_measurement,
 )
-from .summarizer import Component, Summarizer, component_id, overall
+from .summarizer import Component, Summarizer, SummaryError, component_id, overall
 
 MISSING_GOLDEN_B64 = base64.b64encode(bytes(32)).decode()  # a target the reference lacks: cannot match
 UNJUDGED_BY_GOLDEN = SIG_ASPS  # sig_appr takes no golden; nonces are judged through Nonce_Args
@@ -146,16 +145,59 @@ def goldens_of(ledger: Ledger, ref: BundleRecord) -> Dict[str, str]:
     return describe_package(payload, session).slots_by_target(payload[0]["RawEv"])
 
 
-def with_per_run_inputs(goldens: Dict[str, str], judged_payload: list, session: dict) -> Dict[str, str]:
-    """A per-run input slot gets the judged package's own value: the CVM
-    judges every event, and this one has no reference to meet."""
-    own = describe_package(judged_payload, session).slots_by_target(judged_payload[0]["RawEv"])
-    return {**goldens, **{k: own[k] for k in PER_RUN_INPUTS if k in own}}
+PER_RUN_INPUT = "input:evidence"  # digested from the judged run's own archived request, not the reference's
 
 
-def judged_targets(et: Any) -> List[str]:
-    """What an appraisal answered for against its reference: every golden used, less the per-run inputs."""
-    return [t for t in goldens_used(et) if t not in PER_RUN_INPUTS]
+def input_goldens(ledger: Ledger, ref: BundleRecord, judged: BundleRecord, summarizer: Summarizer) -> Dict[str, str]:
+    """The `input:*` goldens: the verified tool's canonical digests of the
+    reference's archived manifest, session and term, and of the judged run's
+    archived request evidence (design.md §15). The CVM judges the slots."""
+    docs = {}
+    for which, rec in (("manifest", ref), ("session", ref), ("term", ref), ("evidence", judged)):
+        doc = ledger.blobs.request_input(rec, which)
+        if doc is None:
+            raise LedgerError(f"the {which} of bundle {rec.bid} is not in this ledger's blob store")
+        docs[which] = doc
+    try:
+        d = summarizer.prov_digests(docs["manifest"], docs["session"], docs["term"], docs["evidence"])
+    except SummaryError as e:
+        raise LedgerError(f"input goldens: {e}") from e
+    return {f"input:{which}": d[which] for which in ("manifest", "session", "term", "evidence")}
+
+
+def injected_goldens(et: Any) -> Dict[str, str]:
+    """{target: golden_b64} of the events of `et` that carry a golden."""
+    out: Dict[str, str] = {}
+
+    def walk(n: Any) -> None:
+        if not isinstance(n, dict):
+            return
+        c, b = n.get("EvidenceT_CONSTRUCTOR"), n.get("EvidenceT_BODY")
+        if c == "asp_evt":
+            params = b[1]
+            args = params.get("ASP_ARGS") or {}
+            if "golden_b64" in args:
+                key = component_id(str(params.get("ASP_ID", "")), args)
+                if key:
+                    out.setdefault(key, args["golden_b64"])
+            walk(b[2])
+        elif c == "split_evt":
+            walk(b[0]); walk(b[1])
+        elif c in ("left_evt", "right_evt"):
+            walk(b if isinstance(b, dict) else b[0])
+
+    walk(et)
+    return out
+
+
+def check_input_goldens(evidence: list, ledger: Ledger, ref: BundleRecord, judged: BundleRecord, summarizer: Summarizer) -> None:
+    """An archived appraisal request must carry the `input:*` goldens the
+    reference's and judged bundle's documents give. Shared by merging."""
+    want = input_goldens(ledger, ref, judged, summarizer)
+    got = injected_goldens(evidence[1])
+    for key, value in want.items():
+        if got.get(key) != value:
+            raise LedgerError(f"the appraisal request's {key} golden is not the digest of the archived document")
 
 
 def inject_goldens(et: Any, goldens: Dict[str, str]) -> Any:
@@ -190,27 +232,7 @@ def inject_goldens(et: Any, goldens: Dict[str, str]) -> Any:
 
 def goldens_used(et: Any) -> List[str]:
     """The targets whose events carry a golden: what an appraisal answered for."""
-    out: List[str] = []
-
-    def walk(n: Any) -> None:
-        if not isinstance(n, dict):
-            return
-        c, b = n.get("EvidenceT_CONSTRUCTOR"), n.get("EvidenceT_BODY")
-        if c == "asp_evt":
-            params = b[1]
-            args = params.get("ASP_ARGS") or {}
-            if "golden_b64" in args:
-                key = component_id(str(params.get("ASP_ID", "")), args)
-                if key and key not in out:
-                    out.append(key)
-            walk(b[2])
-        elif c == "split_evt":
-            walk(b[0]); walk(b[1])
-        elif c in ("left_evt", "right_evt"):
-            walk(b if isinstance(b, dict) else b[0])
-
-    walk(et)
-    return sorted(out)
+    return sorted(injected_goldens(et))
 
 
 # ── the appraisal package ────────────────────────────────────────────────────
@@ -280,9 +302,10 @@ def interpret(bundle: Bundle, summarizer: Summarizer) -> List[Component]:
 # ── the acts ─────────────────────────────────────────────────────────────────
 
 
-def run_appraisal(client: CvmClient, ledger: Ledger, bid: str, against: Optional[str] = None) -> Bundle:
+def run_appraisal(client: CvmClient, ledger: Ledger, bid: str, summarizer: Summarizer, against: Optional[str] = None) -> Bundle:
     """Judge stored measurement `bid` on the CVM, under the manifest and
-    session its own run was sent, against the reference's slots."""
+    session its own run was sent, against the reference's slots and the
+    digests of its documents."""
     rec = ledger.get(bid)
     if rec.role != "measurement":
         raise LedgerError(f"{bid} is an {rec.role} bundle; only measurements are appraised")
@@ -290,7 +313,7 @@ def run_appraisal(client: CvmClient, ledger: Ledger, bid: str, against: Optional
     if ref.bid == bid:
         raise LedgerError(f"{bid} is its own reference: a package's values are never its expectation")
     _rec, payload, session = fetch_package(ledger, bid)
-    goldens = with_per_run_inputs(goldens_of(ledger, ref), payload, session)
+    goldens = {**goldens_of(ledger, ref), **input_goldens(ledger, ref, rec, summarizer)}
     manifest = ledger.blobs.request_input(rec, "manifest")
     if not isinstance(manifest, dict):
         raise LedgerError(f"the manifest of bundle {bid} is not in this ledger's blob store")
@@ -338,7 +361,8 @@ def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger
         rawev_count=desc.rawev_count, rawev_sha256=desc.rawev_sha256, signature=desc.signature,
         inputs=[InputRef(bid=meta.judged, binding_hash=binding)], verdict=verdict,
         golden_provenance=[GoldenProvenance(source="blessing" if meta.against.startswith("blessing/") else "bundle",
-                                            ref=meta.against, targets=judged_targets(evidence[1]))],
+                                            ref=meta.against, targets=[t for t in goldens_used(evidence[1]) if t != PER_RUN_INPUT]),
+                           GoldenProvenance(source="request", ref=f"bundle/{judged.bid}", targets=[PER_RUN_INPUT])],
         request=request_files(bundle.request, bundle.manifest, ledger.blobs), **record_env(config))
 
 
@@ -353,7 +377,7 @@ def publish_appraisal(bundle: Bundle, ledger: Ledger, config: LedgerConfig, summ
 def appraise(client: CvmClient, ledger: Ledger, config: LedgerConfig, summarizer: Summarizer, bid: str,
              against: Optional[str] = None) -> Tuple[BundleRecord, List[Component]]:
     """`appraise <bid>`: run, interpret, record."""
-    return publish_appraisal(run_appraisal(client, ledger, bid, against), ledger, config, summarizer)
+    return publish_appraisal(run_appraisal(client, ledger, bid, summarizer, against), ledger, config, summarizer)
 
 
 def attest(client: CvmClient, ledger: Ledger, config: LedgerConfig, summarizer: Summarizer, protocol: ProtocolDir,

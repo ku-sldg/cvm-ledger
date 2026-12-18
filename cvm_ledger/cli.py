@@ -88,7 +88,7 @@ def cmd_appraise(args) -> int:
     config = LedgerConfig()
     ledger = open_ledger(config)
     if args.no_publish:
-        bundle = run_appraisal(_client(), ledger, args.bid, args.against)
+        bundle = run_appraisal(_client(), ledger, args.bid, _summarizer(), args.against)
         components = interpret(bundle, _summarizer())
         print(bundle.write(args.out or tempfile.mkdtemp(prefix="cvm-ledger-")))
         return print_verdict(components)
