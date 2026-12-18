@@ -28,9 +28,9 @@ signed slot of the reference, or having the verified tool digest a document
 Dependencies: Python 3.11, pydantic, immudb-py, the built `cvm`, the ASP
 binaries, and copland-evidence-tools for the verified per-target summary and
 the evidence-type check (its `TypeCheck` action; branch
-`feature/typecheck-prov-elab`, which elaborates `prov` and merges the
-`prov:*` context before typing, built against the pinned copland-spec
-`feature/prov` with `Prov_Context.v`).
+`feature/typecheck-prov-elab`, which merges the `prov:*` context before
+typing; `prov` is a surface form the spec's Term decoder elaborates, so the
+tool and the CVM see the same core term).
 
 ## 2. Interface
 
@@ -935,8 +935,8 @@ definition.
 
 Trust: the tool is the binary the ledger already relies on for the
 evidence type and the nonce slot, extracted from the same Rocq definitions
-the CVM runs (`canonical_string` in copland-spec `JSON_Canonical.v`, used
-by both). The hashing is the CVM's own CakeML FFI, built into the tool
+the CVM runs (`canonical_string` in rocq-json `JSON_Canonical.v`, used by
+both). The hashing is the CVM's own CakeML FFI, built into the tool
 from the same stub sources. The appraiser's signed `prov:input evidence`
 covers the goldens it judged against, since they ride in the evidence
 type; an auditor recomputes them from the archived documents with the
