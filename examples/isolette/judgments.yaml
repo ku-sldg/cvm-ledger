@@ -1,0 +1,44 @@
+# Judgments of the isolette project: claims about the artifacts declared in
+# artifacts.yaml, each with the evidence that supports it and the assumptions
+# that evidence rests on. targets, commands and requires specify the
+# protocol: the compiler builds a compiled protocol from them and checks a
+# hand-written one against them. Every target is an artifact id from
+# artifacts.yaml. `protocol: null` declares a judgment with no protocol yet.
+# DRAFT for iteration: the structure is not settled.
+
+schema: judgments/v0
+project: isolette
+artifacts: artifacts.yaml
+
+judgments:
+
+  ModelWellFormed:
+    claim: the SysML model, with the libraries it imports, type-checks under the blessed HAMR
+    evidence:
+      targets:  [SysModel, SysLib, Tool/hamr]                     # artifacts measured, each anchored against its chain head
+      commands: [hamr.tipe]                                       # tool runs, in order; each result slot is judged live
+      requires: [bless/SysModel/*, bless/SysLib/hamr-aadl, bless/Tool/hamr]   # heads that must exist first
+      protocol: judge/ModelWellFormed                             # the directory the compiler writes and attest invokes
+    assumptions:
+      - hamr.tipe depends only on its sourcepath and the jar (no SIREUM_CACHE, no environment)
+      - the `hamr` resolved on PATH executes the measured Tool/hamr
+      - exit 0 means well-formed, by Sireum's contract for `hamr sysml tipe`
+
+  GenCodeAnchored:
+    claim: the generated code on disk is what the last promote of hamr.codegen produced
+    evidence:
+      targets:  [GenCode, CodegenReport, Attestation/report]
+      requires: [promote/hamr.codegen]
+      protocol: judge/GenCodeAnchored
+    assumptions:
+      - the promote/hamr.codegen head was blessed only after hamr.codegen.result exit 0
+
+  CodegenInSync:
+    claim: the last promote of hamr.codegen ran over the currently blessed model, libraries and tool
+    evidence:
+      requires: [promote/hamr.codegen, bless/SysModel/*, bless/SysLib/hamr-aadl, bless/Tool/hamr]
+      compare:                                          # offline: stored packages, no CVM run, no protocol
+        left:  {head: promote/hamr.codegen, slots: [SysModel, SysLib, Tool/hamr]}
+        right: {heads: [bless/SysModel/*, bless/SysLib/hamr-aadl, bless/Tool/hamr], slots: [SysModel, SysLib, Tool/hamr]}
+    assumptions:
+      - the stored packages are the signed packages (the ledger's own integrity)
