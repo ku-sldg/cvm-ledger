@@ -1,0 +1,5 @@
+#!/bin/bash
+# The Sireum this example measures as Env.HamrVersion and runs: one home for both,
+# ISOLETTE_SIREUM_HOME, so a SIREUM_HOME already in the environment cannot redirect the run.
+export SIREUM_HOME="${ISOLETTE_SIREUM_HOME:-$HOME/Applications/Sireum}"
+exec "$SIREUM_HOME/bin/sireum" "$@"

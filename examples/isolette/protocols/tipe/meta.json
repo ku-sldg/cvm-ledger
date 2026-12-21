@@ -1,0 +1,4 @@
+{
+  "name": "tipe",
+  "description": "Stage 4 judgment ModelWellFormed: the model and tool inputs, then HAMR's type checker; its exit code is the verdict."
+}

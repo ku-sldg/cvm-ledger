@@ -1,0 +1,10 @@
+{
+  "TERM_CONSTRUCTOR": "asp",
+  "TERM_BODY": {
+    "ASP_CONSTRUCTOR": "ASPC",
+    "ASP_BODY": {
+      "ASP_ID": "hashfile",
+      "ASP_TARG_ID": "Env.HamrVersion"
+    }
+  }
+}

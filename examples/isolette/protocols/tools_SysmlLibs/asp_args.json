@@ -1,0 +1,12 @@
+{
+  "hashfile_many": {
+    "Env.SysmlLibs": {
+      "root": "/Users/adampetz/Claude_workspace/sysml-aadl-libraries",
+      "walk_dirs": [
+        "."
+      ],
+      "walk_suffix": ".sysml",
+      "asp_targid": "Env.SysmlLibs"
+    }
+  }
+}

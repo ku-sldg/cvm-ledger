@@ -1,0 +1,4 @@
+{
+  "name": "codegen",
+  "description": "Stage 2 sanction: measure the model and tool inputs, run HAMR codegen in place, measure its reported outputs; one signature."
+}
