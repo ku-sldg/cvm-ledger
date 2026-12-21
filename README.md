@@ -1,8 +1,10 @@
 # cvm-ledger
 
 A small command-line tool and Python library that runs Copland protocols on the
-CVM and records the resulting evidence bundles in an immudb ledger. It is the
-lifecycle-attestation client for HAMR projects, carved out of pybb.
+CVM and records the resulting evidence bundles in a ledger: measure an artifact,
+bless a measurement as the reference, appraise later measurements against it,
+and move the records between hosts. It takes pre-populated protocol directories
+and is otherwise agnostic to what produced them.
 
 Design and build plan: [docs/design.md](docs/design.md).
 
@@ -10,8 +12,7 @@ Status: the build order is complete. Every verb works against the real CVM
 (`feature/copland-provenance`), the `ledger-asps` asp-libs binaries and the
 verified summarizer of copland-evidence-tools (branch
 `feature/typecheck-prov-elab`, rebuilt against copland-spec `feature/prov`,
-whose `TypeCheck` elaborates `prov`). cvm-ledger is standalone:
-pybb keeps its own ledger layer (design doc, section 7).
+whose `TypeCheck` elaborates `prov`).
 
 ```bash
 cvm-ledger measure   <protocol-dir> [--no-publish [-o <bundle-dir>]]
