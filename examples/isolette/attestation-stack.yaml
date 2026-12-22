@@ -1,0 +1,55 @@
+# The attestation stack as artifacts: the CVM, the ASPs and the evidence
+# tools a project's protocols run on. Owned by the attestation team and
+# shipped with cvm-ledger; a project's artifacts.yaml refers to it and
+# declares nothing of its own about the stack. Blessed as bless/Stack by the
+# administrator, separately from the project's declarations, so a stack
+# upgrade re-blesses this file and nothing in the project.
+# DRAFT for iteration.
+
+schema: attestation-stack/v0
+stack: cvm-ledger 0.1.0
+
+# Host bindings, as for the project's roots: supplied outside the file.
+roots:
+  cvm: $CVM_BINARY                   # the CVM executable
+  asp_bin: $ASP_BIN                  # the directory of ASP binaries
+  evidence_tools: $EVIDENCE_TOOLS    # the copland-evidence-tools executable
+
+parties:
+  administrator: {}
+
+# The stack measures itself: every bundle's prov block carries the SHA-256
+# of the running CVM (`self`) and of each ASP binary it dispatched (`asp:<id>`),
+# computed by the CVM over the file bytes. `measured-by` says which prov slot
+# an artifact's golden is compared to; it is never a target in a term. The
+# bless/ head of each is made the ordinary way, hashfile over the same path,
+# which yields the same digest.
+kinds:
+  Primitive: {content: digest, established: blessed, by: administrator}
+
+artifacts:
+  Primitive/cvm:                     {at: cvm:.,                        measured-by: prov.self}
+  Primitive/asp.readfile:            {at: asp_bin:readfile,             measured-by: prov.asp}
+  Primitive/asp.hashfile:            {at: asp_bin:hashfile,             measured-by: prov.asp}
+  Primitive/asp.hashfile_many:       {at: asp_bin:hashfile_many,        measured-by: prov.asp}
+  Primitive/asp.run_command_hamr:    {at: asp_bin:run_command_hamr,     measured-by: prov.asp}
+  Primitive/asp.goldenbytes_appr:    {at: asp_bin:goldenbytes_appr,     measured-by: prov.asp}
+  Primitive/asp.hashfile_many_appr:  {at: asp_bin:hashfile_many_appr,   measured-by: prov.asp}
+  Primitive/asp.run_command_hamr_appr: {at: asp_bin:run_command_hamr_appr, measured-by: prov.asp}
+  Primitive/asp.sig:                 {at: asp_bin:sig,                  measured-by: prov.asp}
+  Primitive/asp.sig_appr:            {at: asp_bin:sig_appr,             measured-by: prov.asp}
+  Primitive/evidence-tools:          {at: evidence_tools:.}             # not dispatched by the CVM; used by the ledger to summarize and type-check
+
+# The content-class binding: which primitives realize each observation and
+# judge it. Stack knowledge, read by the compiler rather than hard-coded.
+observers:
+  bytes:       {asp: Primitive/asp.readfile,      appr: Primitive/asp.goldenbytes_appr}
+  digest:      {asp: Primitive/asp.hashfile,      appr: Primitive/asp.goldenbytes_appr}
+  digest-map:  {asp: Primitive/asp.hashfile_many, appr: Primitive/asp.hashfile_many_appr}
+  result:      {asp: "Primitive/asp.run_command_<tool>", appr: "Primitive/asp.run_command_<tool>_appr"}
+  signature:   {asp: Primitive/asp.sig,           appr: Primitive/asp.sig_appr}
+
+# What the self-measurement can and cannot say: anchoring `self` to the
+# Primitive/cvm head says the running CVM reports the approved digest. A CVM
+# that lied about its own digest would not be caught here; that is the trust
+# root of a software-only stack, and the Complete record's premises state it.

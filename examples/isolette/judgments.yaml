@@ -71,3 +71,23 @@ judgments:
       ledger-integrity:
         text: the stored records are the signed records (the ledger's own integrity)
         discharged-by: none
+
+  Complete:
+    claim: the ledger closes the argument the blessed declarations lay out; every obligation below is met against one snapshot of the current heads
+    evidence:
+      requires: [bless/Ontology, bless/Stack]
+      obligations:                                      # built-in; the tool derives the instances from the blessed declarations
+        - artifact-has-head                             # every blessed artifact has a bless/ head; every generated one a slot at its promote/ head
+        - head-signed-by-declared-party                 # each head's signer is the artifact's `by`
+        - judgment-holds                                # every judgment in judgments.yaml: latest appraisal passed, anchored, authorized; offline ones evaluated in place
+        - evidence-current                              # each appraisal's golden_provenance names exactly the current heads, all from one snapshot
+        - protocol-authorized                           # every appraisal's protocol has a bless/Protocol/<id> head
+        - primitive-anchored                            # the prov self and asp:* slots of every bundle relied on match the Primitive/* heads of attestation-stack.yaml
+      records: {obligations: all, premises: all}        # the record lists every obligation, met or open, with reasons and bids, and every undischarged premise
+    premises:
+      ledger-integrity:
+        text: the stored records are the signed records (the ledger's own integrity)
+        discharged-by: none
+      cvm-reports-own-digest:
+        text: the running CVM's prov self slot is the SHA-256 of its executable; a CVM that misreported itself would not be caught
+        discharged-by: none

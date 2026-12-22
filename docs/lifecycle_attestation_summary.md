@@ -73,13 +73,20 @@ was blessed). Isolette: `promote-codegen` by the administrator requires
   defines claims and never says when they matter; `artifacts.yaml` knows
   neither.
 
+**`attestation-stack.yaml`: what the protocols run on.** Owned by the
+attestation team, shared by every project on a host. The CVM, the ASPs and
+the evidence tools as `Primitive/*` artifacts, each tied to the prov slot
+(`self`, `asp:<id>`) its golden is compared to, plus the `observers` table
+binding content classes to ASPs. Blessed as `bless/Stack`.
+
 ## Chains in the ledger
 
-Four forms, nothing else is blessed: `bless/<artifact>` (a party's
+Six forms, nothing else is blessed: `bless/<artifact>` (a party's
 sanction), `promote/<tool>.<command>` (a tool run with its inputs and
 outputs under one signature, blessed when clean), `bless/Protocol/<id>`
-(authorization of a protocol), `bless/Ontology` (the declaration files
-themselves). The ledger is a store; parties and their tools act, and the
+(authorization of a protocol), `bless/Ontology` (the project's declaration
+files), `bless/Stack` (the attestation stack's), `bless/Certificate` (a
+passing `Complete` record, by `certify`). The ledger is a store; parties and their tools act, and the
 records they leave are what an auditor reads.
 
 ## End to end: the isolette codegen pipeline
@@ -112,6 +119,18 @@ records they leave are what an auditor reads.
    bids answers "was this promote blessed with its preconditions met, under
    authorized protocols, on administrator-signed heads?" without re-running
    anything.
+
+## What done means
+
+`Complete` is a built-in offline judgment: every declared artifact has a
+head signed by its declared party, every judgment's latest appraisal passed
+anchored and authorized, all evidence is current against one snapshot of
+heads, every protocol relied on is blessed. Its record itemizes each
+obligation as met or open with a specific reason and the party and act that
+would close it, and lists every undischarged premise. `certify` is the
+administrator blessing a passing `Complete` record as `bless/Certificate`:
+one signature from which the whole argument hangs by bids. CI checks
+`Complete`; a release needs `certify`.
 
 ## What exists and what does not
 

@@ -85,8 +85,8 @@ and keeps a megabyte of paths out of every appraisal term. Everything else is
 a `digest-map`. An artifact has one content class, never both; the composite
 is one map's hash, not a combination of several maps.
 
-The binding from `content` to ASP and companion is a table in the compiler,
-not in the ontology. The ontology says what observation is wanted; the stack
+The binding from `content` to ASP and companion is the `observers` table of
+`attestation-stack.yaml` (§3d), not part of the project's ontology. The ontology says what observation is wanted; the stack
 says how it is made.
 
 ### Tools
@@ -144,6 +144,78 @@ verdict was computed in the same signed run. Everything else a pass is taken
 to mean rests on a premise, and `premises` is where they are written down,
 each with what discharges it.
 
+## 3b2. Complete: what done means
+
+`Complete` is a built-in offline judgment over the ledger, declared in
+`judgments.yaml` so that it is blessed with the rest and so its premises are
+listed. It asks whether the ledger, now, closes the argument the blessed
+declarations lay out. Its obligations are derived by the tool from the
+blessed files, one per (condition, subject) pair:
+
+| Condition | One obligation per | Met when |
+|---|---|---|
+| `artifact-has-head` | declared artifact | a `bless/` head exists, or a slot at the producer's `promote/` head |
+| `head-signed-by-declared-party` | head | the head's signer is the artifact's `by` |
+| `judgment-holds` | judgment | the latest appraisal passed, anchored and authorized; an offline judgment is evaluated in place |
+| `evidence-current` | appraisal relied on | its `golden_provenance` names exactly the current heads, and every appraisal's heads come from one snapshot |
+| `protocol-authorized` | protocol relied on | `bless/Protocol/<id>` has a head |
+| `primitive-anchored` | bundle relied on | its prov `self` and `asp:*` slots match the primitives' heads (once primitives are declared) |
+
+**The record is itemized, not a bit.** Like every appraisal it is a verdict
+over components; here each component is an obligation with `status` (met or
+open), a specific `reason` naming the head, bid or signer involved, the bids
+it rests on when met, and a derived `repair`: the act in `workflow.yaml` and
+the party that can close it, read from the artifact's `by` or the judgment's
+protocol. The record names the snapshot of heads every obligation was
+checked against, and lists every premise across all judgments whose
+`discharged-by` is `none`, so a pass never hides what it rests on. Met
+obligations are recorded too: on a pass the record is the whole argument by
+bid; on a fail it is a work list per party. `cvm-ledger complete` prints the
+open obligations grouped by party and exits by the verdict.
+
+**`certify` is the act.** `Complete` holding means the ledger shows the
+argument closes; nobody has vouched for anything by its being true, and it
+can be false a minute later. `certify`, in `workflow.yaml`, is the
+administrator blessing the latest passing `Complete` record as
+`bless/Certificate`. The certificate is one signature from which the whole
+argument hangs by bids, and it fixes the moment. CI checks `Complete` on
+every run; a release needs `certify`.
+
+**What this needs that the design did not have.** Primitives as blessed
+artifacts, now `attestation-stack.yaml` (§3d); the delegation reading, that the administrator's
+blessing of the ontology, which names the parties, authorizes the protocol
+author's blessings; and per-party keys, without which every "signed by X"
+above is a label.
+
+## 3d. attestation-stack.yaml
+
+The CVM, the ASPs and the evidence tools are artifacts too, but not the
+project's: they are owned by the attestation team, change with a cvm-ledger
+release rather than the architecture, are shared by every project on a host,
+and are measured by a different mechanism. So they are declared in their own
+file, `attestation-stack.yaml`, with the same schema, which `artifacts.yaml`
+names in its `stack` field and never duplicates. Its chain is `bless/Stack`,
+by the administrator; a stack upgrade re-blesses it and nothing in the
+project.
+
+| Field | Meaning |
+|---|---|
+| `roots` | `cvm`, `asp_bin`, `evidence_tools`, bound on the host like the project's roots |
+| kind `Primitive` | `content: digest`, blessed by the administrator |
+| `measured-by` | `prov.self` or `prov.asp`: the prov slot of every bundle this artifact's golden is compared to. A primitive is never a target in a term; the `prov` wrapper digests the running CVM and each dispatched ASP binary itself (SHA-256 over the file, `digest_self` and `digest_fs_location` in the CVM), and `hashfile` over the same path yields the same value, which is how the `bless/` head is made |
+| `observers` | the content-class binding: which primitive realizes each observation and which judges it. Stack knowledge, so it lives with the primitives; the compiler reads it instead of hard-coding the table in §4 |
+
+**What it grounds.** The `primitive-anchored` obligation of `Complete`:
+every bundle relied on has `self` equal to the `Primitive/cvm` head and each
+`asp:<id>` equal to its `Primitive/asp.<id>` head, and the ASPs used are the
+ones `observers` names. That is the clause "attestation primitives blessed"
+of the done argument.
+
+**What it cannot say.** `self` is the CVM reporting its own digest. Anchoring
+it says the running CVM reports the approved digest; a CVM that misreported
+itself would not be caught. That is the trust root of a software-only stack,
+and it is listed as a premise of `Complete` rather than claimed.
+
 ## 3c. workflow.yaml
 
 The acts of the process, who performs each, and which judgments must hold
@@ -181,7 +253,9 @@ the thing a blessing names.
 | `promote/<tool>.<command>` | a command with `writes` | the tool artifact, the command's reads, the command, its writes | the administrator, only when the result slot is clean |
 | `judge/<judgment>` | a judgment with `targets` | the targets, then the commands in order, then the targets again | nobody for its targets; the protocol itself is blessed as `Protocol/judge.<judgment>` (§5b) |
 | `bless/Protocol/<id>` | every protocol directory, compiled or hand-written | the directory's term, args, session and manifest as `bytes` | the protocol author |
-| `bless/Ontology` | `artifacts.yaml` and `judgments.yaml` | their bytes | the administrator |
+| `bless/Ontology` | `artifacts.yaml`, `judgments.yaml`, `workflow.yaml` | their bytes | the administrator |
+| `bless/Stack` | `attestation-stack.yaml` | its bytes | the administrator |
+| `bless/Certificate` | the latest passing `Complete` record | the record's bytes | the administrator, by `certify` |
 
 Target ids in compiled terms are artifact ids. Session `ASP_Types` and
 `ASP_Comps`, the manifest, and `asp_args.json` are derived; the protocol
@@ -229,9 +303,9 @@ digests of the documents of the protocol that ran. Their reference is the
 protocol's own chain, `bless/Protocol/<id>`, when it has a head; otherwise
 the directory on disk, and the appraisal is then unauthorized (§5b). A
 protocol's chain supplies configuration goldens only, never a target's. The `asp:*` and
-`self` prov slots are the attestation stack's own tools, `Tool/cvm` and
-`Tool/asp.readfile` and so on, and resolve the same way once declared; until
-then they come from the ontology head's package.
+`self` prov slots are the stack's primitives, declared in
+`attestation-stack.yaml` (§3d), and resolve against the `Primitive/*` heads;
+until those chains exist they come from the protocol's own head.
 
 `golden_provenance` in the appraisal record carries one entry per chain head
 used. A target with no covering head fails closed, as today.
@@ -282,7 +356,7 @@ artifact whose chain carries the authorization.
 ## 6. Invariants the compiler checks
 
 1. Every target id in every compiled protocol is an artifact id declared here, and the same id compiles to the same measurement program everywhere.
-2. Every chain is `bless/<artifact>`, `promote/<tool>.<command>`, `bless/Protocol/<id>` or `bless/Ontology`; nothing else is blessed.
+2. Every chain is `bless/<artifact>`, `promote/<tool>.<command>`, `bless/Protocol/<id>`, `bless/Ontology`, `bless/Stack` or `bless/Certificate`; nothing else is blessed.
 3. `writes` and `by` agree: an artifact is written by exactly the command its `by` names, and a command writes exactly the artifacts that name it.
 4. A view's `of` is a `bytes` artifact, or a `digest-map` artifact whose files are archived (open: §7).
 5. No location is absolute.

@@ -65,3 +65,9 @@ acts:
     by: administrator
     does: bless bless/Ontology after artifacts.yaml or judgments.yaml change
     requires: []
+
+  certify:
+    by: administrator
+    does: bless the latest passing Complete record as bless/Certificate, fixing the moment the argument closed
+    requires:
+      - {judgment: Complete}

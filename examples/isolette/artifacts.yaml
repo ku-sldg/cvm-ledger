@@ -5,6 +5,7 @@
 
 schema: artifact-ontology/v0
 project: isolette
+stack: attestation-stack.yaml      # the CVM and ASPs these protocols run on; declared there, never here
 
 # Every location is <root>:<relpath>. The bindings of the non-project roots
 # are supplied by the host, never written here, so the file is portable.
