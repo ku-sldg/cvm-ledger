@@ -30,7 +30,7 @@ the `tools` entry adds its *commands*, each a way of invoking it that reads
 artifacts and writes artifacts, or writes nothing and is pure judgment.
 
 **Judgments** are claims about artifacts, with the evidence that supports
-each and the assumptions the evidence rests on. They are written by a
+each and the premises the evidence rests on, each marked by what discharges it. They are written by a
 different hand than the inventory and change at a different rate, so they
 live in `judgments.yaml` (§3b) and refer to artifacts by id.
 
@@ -105,7 +105,7 @@ the bundle, not an artifact: a run is an action, and no file holds it.
 
 ## 3b. judgments.yaml (structure under iteration)
 
-A judgment is `claim`, `evidence`, `assumptions`. The evidence reads top to
+A judgment is `claim`, `evidence`, `premises`. The evidence reads top to
 bottom in the order a reviewer asks: what is measured, what must already be
 blessed, what runs, how the answer is read, where the compiled protocol is.
 
@@ -117,7 +117,7 @@ blessed, what runs, how the answer is read, where the compiled protocol is.
 | `evidence.requires` | the chain heads whose slots are the goldens; derivable from `targets` and `established`, so checked rather than trusted, and written out because it is what an installer must provision first |
 | `evidence.protocol` | the protocol directory the compiler writes and `attest` invokes; `dir:` instead names a hand-written protocol; `null` declares a judgment with no protocol yet |
 | `evidence.compare` | for an offline judgment, a statement over ledger records with no CVM run and no protocol. Two forms so far: `left`/`right` as heads and slot names compared for equality (`CodegenInSync`); and `heads`/`appraisal`/`anchored-to`, which asks that named chain heads be signed by a party and that the latest passing, authorized appraisal of a judgment be anchored to exactly them (`ModelSanctioned`). Meta-policies of the form "version X signed by Y passes J" are this kind of judgment, not workflow rules |
-| `assumptions` | what no measurement establishes: tool contracts, PATH resolution, the meaning of an exit code |
+| `premises` | keyed by a short id, the premises under which the evidence supports the claim: facts about tools and environment, and the interpretation placed on what is measured, such as "exit 0 from tipe means well-formed." Each has `text` and `discharged-by`: a component of the protocol that establishes it (a target or result slot, which the checker verifies exists), or `none` while it is informal. A premise that can become a measurement should, and then stays listed as discharged, so the list is always the complete argument and a removed component visibly reverts its premise to `none` |
 | (derived) | a judgment holds when the appraisal of its protocol's measurement passes; how each slot is judged follows from its content class. A verdict is attributed to every artifact in `targets` that is not a `Tool` |
 
 **The declaration binds the protocol.** `targets`, `commands` and `requires`
@@ -141,7 +141,8 @@ not a field.
 What the compile rules guarantee for a passing judgment: the measured bytes
 equal the sanctioned heads, the tool that ran is the blessed artifact, and the
 verdict was computed in the same signed run. Everything else a pass is taken
-to mean is an assumption, and `assumptions` is where it is written down.
+to mean rests on a premise, and `premises` is where they are written down,
+each with what discharges it.
 
 ## 3c. workflow.yaml
 

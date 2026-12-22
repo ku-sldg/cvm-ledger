@@ -1,6 +1,9 @@
 # Judgments of the isolette project: claims about the artifacts declared in
-# artifacts.yaml, each with the evidence that supports it and the assumptions
-# that evidence rests on. targets, commands and requires specify the
+# artifacts.yaml, each with the evidence that supports it and the premises
+# under which the evidence supports the claim. Every premise names what
+# discharges it: a component of the protocol (a target or result slot the
+# checker verifies exists), or `none` while it is informal. A premise that
+# can become a measurement should; it then stays listed, discharged. targets, commands and requires specify the
 # protocol: the compiler builds a compiled protocol from them and checks a
 # hand-written one against them. Every target is an artifact id from
 # artifacts.yaml. `protocol: null` declares a judgment with no protocol yet.
@@ -19,10 +22,16 @@ judgments:
       commands: [hamr.tipe]                                       # tool runs, in order; each result slot is judged live
       requires: [bless/SysModel/*, bless/SysLib/hamr-aadl, bless/Tool/hamr]   # heads that must exist first
       protocol: judge/ModelWellFormed                             # the directory the compiler writes and attest invokes
-    assumptions:
-      - hamr.tipe depends only on its sourcepath and the jar (no SIREUM_CACHE, no environment)
-      - the `hamr` resolved on PATH executes the measured Tool/hamr
-      - exit 0 means well-formed, by Sireum's contract for `hamr sysml tipe`
+    premises:                                             # every premise says what discharges it; none = informal
+      tipe-inputs-closed:
+        text: hamr.tipe depends only on its sourcepath and the jar (no SIREUM_CACHE, no environment)
+        discharged-by: none
+      path-runs-measured-jar:
+        text: the `hamr` resolved on PATH executes the measured Tool/hamr
+        discharged-by: none                               # becomes hamr.tipe.result once the command runs the jar by its measured path
+      exit0-means-wellformed:
+        text: exit 0 means well-formed, by Sireum's contract for `hamr sysml tipe`
+        discharged-by: none
 
   GenCodeAnchored:
     claim: the generated code on disk is what the last promote of hamr.codegen produced
@@ -30,8 +39,10 @@ judgments:
       targets:  [GenCode, CodegenReport, Attestation/report]
       requires: [promote/hamr.codegen]
       protocol: judge/GenCodeAnchored
-    assumptions:
-      - the promote/hamr.codegen head was blessed only after hamr.codegen.result exit 0
+    premises:
+      promote-blessed-on-clean-exit:
+        text: the promote/hamr.codegen head was blessed only after hamr.codegen.result exit 0
+        discharged-by: none                               # becomes the promote-codegen act's record once bless checks it
 
   CodegenInSync:
     claim: the last promote of hamr.codegen ran over the currently blessed model, libraries and tool
@@ -40,8 +51,10 @@ judgments:
       compare:                                          # offline: stored packages, no CVM run, no protocol
         left:  {head: promote/hamr.codegen, slots: [SysModel, SysLib, Tool/hamr]}
         right: {heads: [bless/SysModel/*, bless/SysLib/hamr-aadl, bless/Tool/hamr], slots: [SysModel, SysLib, Tool/hamr]}
-    assumptions:
-      - the stored packages are the signed packages (the ledger's own integrity)
+    premises:
+      ledger-integrity:
+        text: the stored packages are the signed packages (the ledger's own integrity)
+        discharged-by: none
 
   ModelSanctioned:
     claim: the current model and library heads are administrator-signed, and the latest authorized ModelWellFormed appraisal is anchored to exactly them
@@ -51,6 +64,10 @@ judgments:
         heads:     {chains: [bless/SysModel/*, bless/SysLib/hamr-aadl], signed-by: administrator}
         appraisal: {judgment: ModelWellFormed, latest: true, passed: true, authorized: true}
         anchored-to: heads                              # the appraisal's golden_provenance names exactly those heads
-    assumptions:
-      - the administrator's key in artifacts.yaml is the administrator's
-      - the stored records are the signed records (the ledger's own integrity)
+    premises:
+      administrator-key-is-genuine:
+        text: the administrator's key in artifacts.yaml is the administrator's
+        discharged-by: none
+      ledger-integrity:
+        text: the stored records are the signed records (the ledger's own integrity)
+        discharged-by: none
