@@ -36,7 +36,7 @@ live in `judgments.yaml` (§3b) and refer to artifacts by id.
 
 **Protocols** are not declared anywhere: each is compiled, or hand-written and
 checked, and has one chain named by its own id. Blessing a measurement of a
-protocol is how the protocol itself is authorized (§5b).
+protocol is how the protocol itself is vouched for (§5b).
 
 **Parties** are the roles that bless: the administrator for specifications,
 tools, promotes and the ontology itself; the developer for what HAMR leaves
@@ -117,7 +117,7 @@ blessed, what runs, how the answer is read, where the compiled protocol is.
 | `evidence.commands` | the tool runs, in order, if any; each result slot `<tool>.<command>.result` is judged live. Absent for an anchoring judgment |
 | `evidence.requires` | the chain heads whose slots are the goldens; derivable from `targets` and `established`, so checked rather than trusted, and written out because it is what an installer must provision first |
 | `evidence.protocol` | the protocol directory the compiler writes and `attest` invokes; `dir:` instead names a hand-written protocol; `null` declares a judgment with no protocol yet |
-| `evidence.compare` | for an offline judgment, a statement over ledger records with no CVM run and no protocol. Two forms so far: `left`/`right` as heads and slot names compared for equality (`CodegenInSync`); and `heads`/`appraisal`/`anchored-to`, which asks that named chain heads be signed by a party and that the latest passing, authorized appraisal of a judgment be anchored to exactly them (`ModelSanctioned`). Meta-policies of the form "version X signed by Y passes J" are this kind of judgment, not workflow rules |
+| `evidence.compare` | for an offline judgment, a statement over ledger records with no CVM run and no protocol. Two forms so far: `left`/`right` as heads and slot names compared for equality (`CodegenInSync`); and `heads`/`appraisal`/`anchored-to`, which asks that named chain heads be signed by a party and that the latest `passed` appraisal of a judgment be anchored to exactly them (`ModelSanctioned`). Meta-policies of the form "version X signed by Y passes J" are this kind of judgment, not workflow rules |
 | `premises` | keyed by a short id, the premises under which the evidence supports the claim: facts about tools and environment, and the interpretation placed on what is measured, such as "exit 0 from tipe means well-formed." Each has `text` and `discharged-by`: a component of the protocol that establishes it (a target or result slot, which the checker verifies exists), or `none` while it is informal. A premise that can become a measurement should, and then stays listed as discharged, so the list is always the complete argument and a removed component visibly reverts its premise to `none` |
 | (derived) | a judgment holds when the appraisal of its protocol's measurement passes; how each slot is judged follows from its content class. A verdict is attributed to every artifact in `targets` that is not a `Tool` |
 
@@ -157,9 +157,9 @@ blessed files, one per (condition, subject) pair:
 |---|---|---|
 | `artifact-has-head` | declared artifact | a `bless/` head exists, or a slot at the producer's `promote/` head |
 | `head-signed-by-declared-party` | head | the head's signer is the artifact's `by` |
-| `judgment-holds` | judgment | the latest appraisal passed, anchored and authorized; an offline judgment is evaluated in place |
+| `judgment-holds` | judgment | the latest appraisal `passed`: result clean, anchored, protocol and stack as blessed; an offline judgment is evaluated in place |
 | `evidence-current` | appraisal relied on | its `golden_provenance` names exactly the current heads, and every appraisal's heads come from one snapshot |
-| `protocol-authorized` | appraisal relied on | its protocol's own chain has a head, and the appraisal's configuration components passed against it |
+| `protocol-blessed` | appraisal relied on | its verdict reads `protocol: blessed`: the protocol's own chain has a head and the run's term, session and manifest matched it |
 | `primitive-anchored` | bundle relied on | its prov `self` and `asp:*` slots match the primitives' heads (once primitives are declared) |
 
 **The record is itemized, not a bit.** Like every appraisal it is a verdict
@@ -204,7 +204,7 @@ project.
 | `roots` | `cvm`, `asp_bin`, `evidence_tools`, bound on the host like the project's roots |
 | kind `Primitive` | `content: digest`, blessed by the administrator |
 | `measured-by` | `prov.self` or `prov.asp`: the prov slot of every bundle this artifact's golden is compared to. A primitive is never a target in a term; the `prov` wrapper digests the running CVM and each dispatched ASP binary itself (SHA-256 over the file, `digest_self` and `digest_fs_location` in the CVM), and `hashfile` over the same path yields the same value, which is how the `bless/` head is made |
-| `observers` | the content-class binding: which primitive realizes each observation and which judges it. Stack knowledge, so it lives with the primitives; the compiler reads it instead of hard-coding the table in §4 |
+| `observers` | the content-class binding: which primitive realizes each observation and which judges it, and under `recorded` the recording id for each: the same binary under the always-pass companion, for a promote's own outputs (§5). Stack knowledge, so it lives with the primitives; the compiler reads it instead of hard-coding the table in §4 |
 
 **What it grounds.** The `primitive-anchored` obligation of `Complete`:
 every bundle relied on has `self` equal to the `Primitive/cvm` head and each
@@ -233,7 +233,7 @@ blessing record can name the appraisals it relied on.
 | `acts.<name>.requires` | judgments that must hold or the act is refused |
 | `acts.<name>.advised` | judgments worth running; nothing refuses without them |
 | requirement `anchored` | every target matched its chain head, and the head was blessed by the party `artifacts.yaml` names for that artifact (default true). This is where `by` becomes enforced rather than descriptive, and where per-party keys (mapping §5.1 item 2) bite |
-| requirement `authorized` | the protocol that produced the evidence is blessed (§5b) (default true) |
+| requirement `protocol-blessed` | the run used the protocol as its author blessed it (§5b) (default true); `false` waives it, as a developer's act does |
 
 The file speaks of current heads only. A specific version or signer never
 appears in it: a policy that named bids would change every time a head
@@ -251,7 +251,7 @@ the thing a blessing names.
 | Chain | Compiled from | Term | Who blesses |
 |---|---|---|---|
 | `bless/<artifact>` | an artifact with `established: blessed` | its one measurement | the artifact's `by` |
-| `promote/<tool>.<command>` | a command with `writes` | the tool artifact, the command's reads, the command, its writes. The writes are recorded under the signature but not judged: they are about to become the goldens, and the previous head's outputs are not their expectation | the administrator, only when the inputs are anchored and the result slot is clean |
+| `promote/<tool>.<command>` | a command with `writes` | the tool artifact, the command's reads, the command, its writes. The writes are measured under *recording ids*, the same binaries with the always-pass companion (§5): signed, and judged against nothing, since the head they would be compared with is the one they are about to replace | the administrator, only when the inputs are anchored and the result slot is clean |
 | `judge/<judgment>` | a judgment with `targets` | the targets, then the commands in order, then the targets again | the protocol author; the head supplies configuration goldens only, never a target's (§5b) |
 | `bless/Ontology` | `artifacts.yaml`, `judgments.yaml`, `workflow.yaml` | their bytes | the administrator |
 | `bless/Stack` | `attestation-stack.yaml` | its bytes | the administrator |
@@ -308,55 +308,92 @@ slots are the stack's primitives, declared in `attestation-stack.yaml`
 (§3d), and resolve against the `Primitive/*` heads; until those chains exist
 they come from the protocol's own head.
 
-**Three classes of component.** Every component of an appraisal is one of:
+**Classes of component.** Every component of an appraisal is one of:
+*integrity*, the nonces, the signature and the run's own request evidence;
 *result*, a command's exit judged live; *anchoring*, a target against the
-head of its chain; *configuration*, the `input:*` and prov slots against the
-protocol's own head. All are judged by the CVM. The record derives
-`anchored` (every anchoring component passed) and `authorized` (every
-configuration component passed against an existing head) from them, and the
-two requirement qualifiers of `workflow.yaml` select which classes must pass.
+head of its chain; *protocol*, the run's term, session and manifest against
+the head of the protocol's own chain; *stack*, the CVM's and each ASP
+binary's digest against the same head; *recorded*, what a promote wrote,
+under the always-pass companion. All are judged by the CVM.
+
+**The verdict reads them apart.** Beside `passed`, which keeps its plain
+meaning, every component held, the record carries:
+
+| Field | Values | Meaning |
+|---|---|---|
+| `result` | `clean`, `failed`, `none` | the commands' own verdicts; `none` for a judgment that runs nothing |
+| `anchored` | true, false | every target matched the head of its chain |
+| `protocol` | `blessed`, `unblessed`, `changed` | the chain has a head and the three documents matched it; it has no head; it has one and a document differs |
+| `stack` | `blessed`, `unblessed`, `changed` | the same for the binaries. Apart from `protocol` because a rebuilt ASP changes no protocol; when `attestation-stack.yaml` has chains of its own (§3d) this field compares against those |
+
+A run is *accepted* when integrity, results and anchoring held: the claim
+holds over sanctioned bytes. It *passed* when every class did. A developer
+acts on the first; `--strict`, a release and `Complete` on the second.
+
+**Recording ids.** A companion is bound to an ASP id, not to a target, so a
+promote cannot judge its inputs and skip its outputs under one id. The
+manifest maps a second id to the same binary (`record_hashfile` to
+`hashfile`), and the session pairs that id with the always-pass companion.
+The outputs are then in the signed package, ready to be goldens once the
+promote is blessed, and no verdict is invented about them. An id that judges
+nothing is confined: a measurement under an ontology is refused if a
+promote's own output is not recorded, or if anything else is. A judgment
+finds the promote head's slot by target id, whichever id measured it there.
+How two promotes' outputs differ is a comparison of two stored packages.
+
+**A chain with no head.** Its targets get a golden that cannot match, in the
+form their companion reads (an empty map for a `digest-map`), so the
+component fails and names the artifact, and the provenance lists it under
+`missing` with its chain. Nothing is refused before the run except a target
+the ontology does not declare.
+
+**Which ontology.** A measurement archives the `artifacts.yaml` it ran under
+(its protocol directory's `meta.json` names the file and gives the chain id).
+An appraisal resolves through that archived copy, on any host and at any
+later time, and carries the same reference.
 
 `golden_provenance` in the appraisal record carries one entry per chain head
-used. A target with no covering head fails closed, as today.
+used, with the chain's id, and the configuration's reference first.
 
-## 5b. Protocol authorization
+## 5b. Blessing a protocol
 
 Reviewing a protocol is blessing a measurement of it. A measurement bundle
 archives the exact term, session and manifest that ran, so a blessing of it
 under the protocol author's key is a signed statement that this protocol, in
 these bytes, is the evidence for its judgment. Later runs are judged against
-that archive by the configuration components. No separate artifact or
+that archive by the protocol components. No separate artifact or
 measurement of the directory is needed: the ledger already archives what
-ran, and already computes these goldens from the reference's documents. The
-example's `provision gencode --note "pin the configuration"` was a protocol
-blessing without the name.
+ran, and already computes these goldens from the reference's documents.
 
-**Authorization is a fact in the record, not a gate.** `authorized` is true
-when the protocol's own chain has a head and every configuration component
-passed against it. With no head, or with a protocol whose term, args or
-session differ from the blessed one, those components fail and name which
-document differs; the result and anchoring components are unaffected, and
-the record says `authorized: false`. Nothing is injected that could pass
+**It is a fact in the record, not a gate.** `protocol` reads `blessed` when
+the protocol's own chain has a head and the run's three documents matched
+it; `unblessed` when there is no head, which tells the author there is
+something to review; `changed` when a reviewed protocol was altered, with
+the failing component naming the document. In the last two the result and
+anchoring components are unaffected. Nothing is injected that could pass
 trivially, and the CVM judges every component. Development never stalls: a
-developer reads the result and anchoring components. An unauthorized verdict
-can never later pass for an authorized one, because the failing components
-are under the appraisal's own signature.
+developer reads `result` and `anchored`. A run of an unblessed protocol can
+never later pass for a blessed one, because the reading is derived from
+components under the appraisal's own signature, and a merging ledger
+derives it again.
 
-**Enforcement is a policy, applied where it belongs.** `attest
---require-authorized` makes the configuration components count toward the
-exit code, for CI; the `authorized` qualifier on a requirement in
-`workflow.yaml` does the same for an act. Same verb, same bundle, for the
-developer's desk and the release; only the reading differs.
+**Enforcement is a policy, applied where it belongs.** `attest --strict`
+makes the exit code follow `passed`, for CI; the `protocol-blessed`
+qualifier on a requirement in `workflow.yaml` does the same for an act.
+Same verb, same bundle, for the developer's desk and the release; only the
+reading differs.
 
 **Content enforces re-review.** A protocol that is recompiled after the
-ontology or its judgment changes has a different term, so its runs fail
-`input:term` against the old head and are unauthorized until the author
-blesses a measurement of the new one. The blessing's note records the
-ontology digest the protocol was compiled from, so the chain is also the
-history of which ontology each version answered to. Hand-written protocols
-are blessed the same way; `bless` on a `judge/` chain runs the conformance
-check of §3b first and refuses a protocol that does not meet its judgment's
-declaration, since that blessing is the signature that should not exist.
+ontology or its judgment changes has a different term, so its runs read
+`changed` until the author blesses a measurement of the new one. This
+includes a protocol whose arguments carry a file list: when codegen adds a
+file and the list is regenerated, the protocol measures something its author
+never saw, and says so. The blessing's note records the ontology digest the
+protocol was compiled from, so the chain is also the history of which
+ontology each version answered to. Hand-written protocols are blessed the
+same way; `bless` on a `judge/` chain runs the conformance check of §3b
+first and refuses a protocol that does not meet its judgment's declaration,
+since that blessing is the signature that should not exist.
 
 **Sanction chains pin their own protocol.** On a `bless/` or `promote/`
 chain the head is blessed by the artifact's party or the administrator, and
@@ -364,12 +401,12 @@ the same head supplies the configuration goldens, so that party's blessing
 also vouches for the protocol that measured. Whether those protocols need
 the protocol author's separate signature is open (§7).
 
-**What this needs in cvm-ledger.** The resolver taking configuration goldens
-from the protocol's own chain and target goldens from the ontology's;
-components tagged with their class; `authorized` and `anchored` derived in
-the appraisal record; `--require-authorized`. Nothing changes in
-`judgments.yaml`: `protocol: judge/ModelWellFormed` names the chain whose
-head carries the authorization.
+**In cvm-ledger** (`cvm_ledger/ontology.py`, `appraise.py`): the resolver
+takes configuration goldens from the protocol's own chain and target goldens
+from the ontology's; failing components carry their class; the appraisal
+record carries `result`, `anchored`, `protocol` and `stack`; `--strict`.
+Nothing changes in `judgments.yaml`: `protocol: judge/ModelWellFormed` names
+the chain whose head is the blessed protocol.
 
 ## 6. Invariants the compiler checks
 

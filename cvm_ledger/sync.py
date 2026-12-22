@@ -67,7 +67,7 @@ class SyncReport(BaseModel):
 
 def blob_refs(rec: Any) -> List[BlobRef]:
     if isinstance(rec, BundleRecord):
-        refs = [rec.blob] + (rec.request.blobs() if rec.request else [])
+        refs = [rec.blob] + (rec.request.blobs() if rec.request else []) + ([rec.ontology] if rec.ontology else [])
         if rec.verdict is not None and rec.verdict.components_blob is not None:
             refs.append(rec.verdict.components_blob)
         return refs
@@ -104,20 +104,12 @@ class Ingest:
 Lookup = Callable[[str], Optional[BundleRecord]]
 
 
-def reference_bid(rec: BundleRecord) -> str:
-    """The measurement bundle an appraisal's first golden_provenance entry names."""
-    ref = rec.golden_provenance[0].ref if rec.golden_provenance else None
-    for prefix in ("bundle/", "blessing/"):
-        if ref and ref.startswith(prefix):
-            return ref[len(prefix):]
-    raise LedgerError(f"appraisal names no reference bundle ({ref})")
-
-
 def check_bundle(rec: BundleRecord, ledger: Ledger, lookup: Lookup, summarizer: Optional[Summarizer] = None) -> None:
     """Refuse a record whose archived package does not give its fields. With a
     summarizer, the key is re-extracted, the type recomputed and a pushed
     appraisal's verdict re-read rather than believed."""
-    from .appraise import appraisal_branch, check_appraisal_inputs, check_input_goldens
+    from .appraise import (appraisal_branch, check_appraisal_inputs, check_input_goldens, component_class,
+                           configuration_reference, ontology_of, reading)
 
     def bad(what: str) -> LedgerError:
         return LedgerError(f"bundle {rec.bid[:16]}… does not describe its package: {what}")
@@ -163,18 +155,30 @@ def check_bundle(rec: BundleRecord, ledger: Ledger, lookup: Lookup, summarizer: 
         raise bad("the recorded binding_hash is not the package's hashevidence slot")
     if summarizer is None:
         return
-    ref = lookup(reference_bid(rec))
-    if ref is None or ref.role != "measurement":
-        raise bad("the reference the goldens came from is not a measurement in the ledger")
+    if rec.ontology != judged.ontology:
+        raise bad("the appraisal does not carry the ontology of the bundle it judged")
+    provenance = [g for g in rec.golden_provenance if g.source != "request"]
+    ref_bid = configuration_reference(provenance)  # None: the protocol's own chain had no head
+    ref = lookup(ref_bid) if ref_bid else None
+    if ref_bid and (ref is None or ref.role != "measurement"):
+        raise bad("the reference the configuration goldens came from is not a measurement in the ledger")
+    if ref is None and judged.ontology is None:
+        raise bad("the appraisal names no reference bundle")
     try:
         check_input_goldens(evidence, ledger, ref, judged, summarizer)
+        onto = ontology_of(ledger, judged)
     except LedgerError as e:
         raise bad(str(e)) from e
     comps = summarizer.summarize(branch, session)
     v = rec.verdict
-    if v.passed != overall(comps) or v.components_total != len(comps) or \
+    classes = [component_class(c, onto, judged.protocol_id) for c in comps] if onto is not None else None
+    read = reading(comps, classes, provenance) if classes is not None else {"passed": overall(comps)}
+    if v.passed != read["passed"] or v.components_total != len(comps) or \
             [(f.targ_id, f.appr_asp) for f in v.failing] != [(c.targ_id, c.appr_asp) for c in comps if not c.passed]:
         raise bad("the verdict is not what the summarizer reads from the package")
+    if classes is not None and ({k: getattr(v, k) for k in read} != read
+                                or [f.cls for f in v.failing] != [k for c, k in zip(comps, classes) if not c.passed]):
+        raise bad("the verdict's reading or a component's class is not what the ontology and the package give")
     comp_json = canonical_json([c.model_dump(mode="json") for c in comps])
     if v.components_blob is not None and ledger.blobs.get(v.components_blob) != comp_json:
         raise bad("the components blob is not the summarizer's reading")
@@ -182,9 +186,11 @@ def check_bundle(rec: BundleRecord, ledger: Ledger, lookup: Lookup, summarizer: 
 
 def appraise_locally(target: Ledger, bundles: List[BundleRecord], ingest: Ingest, report: "SyncReport") -> None:
     """The receiving host's own verdict on each merged measurement, against its
-    own chain head. Skipped for the head itself, for a protocol with no
-    reference, and when this host's appraiser already judged the bundle."""
-    from .appraise import appraise
+    own chain heads. Skipped for a head itself, for a protocol with no
+    reference unless the measurement carries an ontology (its targets then
+    have chains of their own), and when this host's appraiser already judged
+    the bundle."""
+    from .appraise import accepted, appraise, classify
     from .config import load_appraiser_id
 
     me = ingest.config.appraiser_id or load_appraiser_id(ingest.config.state_dir)
@@ -192,13 +198,13 @@ def appraise_locally(target: Ledger, bundles: List[BundleRecord], ingest: Ingest
         if rec.role != "measurement":
             continue
         head = target.head_blessing(rec.protocol_id)  # raises on a fork: the host cannot say what the reference is
-        if head is None or head.bundle_bid == rec.bid:
+        if (head is None and rec.ontology is None) or (head is not None and head.bundle_bid == rec.bid):
             continue
         if any(a.appraiser_id == me for a in target.appraisals_of(rec.bid)):
             continue
         _arec, comps = appraise(ingest.client, target, ingest.config, ingest.summarizer, rec.bid)
         report.appraised += 1
-        if not overall(comps):
+        if not accepted(comps, classify(target, rec.bid, comps)):
             report.appraisals_failed += 1
 
 

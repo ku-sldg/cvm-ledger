@@ -48,8 +48,8 @@ might yet be measured.
 **`workflow.yaml`: when claims must hold.** Maintained with the process.
 Acts, each with the party that performs it and the judgments it `requires`
 or is `advised` to run. Two qualifiers on a requirement: `anchored` (targets
-matched heads blessed by the declared party) and `authorized` (the protocol
-was blessed). Isolette: `promote-codegen` by the administrator requires
+matched heads blessed by the declared party) and `protocol-blessed` (the run
+used the protocol as its author blessed it). Isolette: `promote-codegen` by the administrator requires
 `ModelWellFormed` and `ModelSanctioned`; `build` by CI requires
 `GenCodeAnchored` and `CodegenInSync`; `edit-model` is only advised to run
 `ModelWellFormed` with `anchored: false`.
@@ -64,12 +64,17 @@ was blessed). Isolette: `promote-codegen` by the administrator requires
   argument values (`filepath`, `root`, `exe_args`) all derive from the
   artifact declarations and the host's root bindings; the judgment holds only
   names.
-- A protocol is authorized by blessing a measurement of it, which archives the
-  exact term that ran. An appraisal's components fall in three classes,
-  result, anchoring and configuration, all judged by the CVM; the record
-  derives `anchored` and `authorized` from them. A run of an unblessed or
-  changed protocol fails only its configuration components, so development is
-  never stalled and policy decides where authorization is demanded.
+- A protocol is vouched for by blessing a measurement of it, which archives
+  the exact term that ran. An appraisal's components fall in classes, all
+  judged by the CVM, and the record reads them apart: `result`, `anchored`,
+  and `protocol` and `stack` as `blessed`, `unblessed` or `changed`. A run is
+  accepted when the claim holds over sanctioned bytes and passed when
+  everything held; a run of an unblessed or changed protocol is still
+  accepted, so development is never stalled, and `--strict` or a workflow
+  requirement decides where the full reading is demanded.
+- What a promote itself writes is measured under a recording id, the same
+  binary with the always-pass companion: signed, ready to be a golden, and
+  judged against nothing.
 - `workflow.yaml` reads verdicts and never defines them; `judgments.yaml`
   defines claims and never says when they matter; `artifacts.yaml` knows
   neither.
@@ -97,7 +102,7 @@ records they leave are what an auditor reads.
    `bless/` chain for every blessed artifact: eleven model files, the
    libraries, the jar. The protocol author compiles the judgment protocols
    and blesses a measurement of each `judge/*` protocol after reading its term. The ledger now
-   holds the sanctioned state and the authorized protocols.
+   holds the sanctioned state and the blessed protocols.
 2. **A model edit.** A developer changes `Regulate.sysml` and runs
    `attest judge/ModelWellFormed`. The tipe result passes; the
    `SysModel/Regulate.sysml` component fails anchoring. The record reads
@@ -119,14 +124,14 @@ records they leave are what an auditor reads.
    build; a hand-edited generated header is refused by path.
 6. **Audit.** Any blessing names the appraisals it relied on; following the
    bids answers "was this promote blessed with its preconditions met, under
-   authorized protocols, on administrator-signed heads?" without re-running
+   blessed protocols, on administrator-signed heads?" without re-running
    anything.
 
 ## What done means
 
 `Complete` is a built-in offline judgment: every declared artifact has a
 head signed by its declared party, every judgment's latest appraisal passed
-anchored and authorized, all evidence is current against one snapshot of
+outright, all evidence is current against one snapshot of
 heads, every protocol relied on is blessed. Its record itemizes each
 obligation as met or open with a specific reason and the party and act that
 would close it, and lists every undischarged premise. `certify` is the
@@ -136,12 +141,16 @@ one signature from which the whole argument hangs by bids. CI checks
 
 ## What exists and what does not
 
-Exists: cvm-ledger with chains, blessing, appraisal against one reference,
-provenance recording, file and immudb backends; the isolette example with
-hand-written protocols for stages 1, 2 and 4, run end to end; the three
-draft declaration files; the schema note. Does not exist: the compiler, the
-conformance checker, multi-chain golden resolution, protocol blessing and
-the `authorized` flag, offline judgments, the `gate`-free precondition check
-in `bless`, per-party keys. The first thing to build is the conformance
-checker, since it makes the hand-written protocols admissible under the
-declarations and is the specification the compiler must then meet.
+Exists: cvm-ledger with chains, blessing, provenance recording, file and
+immudb backends; appraisal through `artifacts.yaml`, with goldens from
+several chains, component classes, a verdict read apart (`result`,
+`anchored`, `protocol`, `stack`), recording ids for a promote's outputs, and
+`--strict`; the isolette example on those chains,
+with hand-written protocols for the sanctions, the promote and two
+judgments, run end to end on the real CVM; the four draft declaration
+files; the design document. Does not exist: the compiler, the conformance
+checker, offline judgments including `Complete`, the precondition check in
+`bless`, re-measurement after a command, the stack's own chains, per-party
+keys. Next is the conformance checker, since it makes the hand-written
+protocols admissible under `judgments.yaml` and is the specification the
+compiler must then meet.

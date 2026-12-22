@@ -12,7 +12,7 @@ from cvm_ledger.config import LedgerConfig
 from cvm_ledger.copland import bare_term, iter_aspc_bodies
 from cvm_ledger.cvm import ProtocolDir
 from cvm_ledger.copland import nonce_evt
-from cvm_ledger.ledger import FileLedger, sha256_hex
+from cvm_ledger.ledger import GoldenProvenance, FileLedger, sha256_hex
 from cvm_ledger.prov import bless, prov_view_of, show
 from cvm_ledger.summarizer import SummaryError
 from cvm_ledger.runs import (
@@ -122,7 +122,7 @@ def test_bundle_dir_round_trips_and_validates(tmp_path):
 def test_nested_appraisal_dir_loads_and_writes(tmp_path):
     m = Bundle.of_run("proto", {}, {"ATTESTATION_SESSION": {}}, {"SUCCESS": True, "PAYLOAD": [{"RawEv": []}, {}]})
     m.appraisal = Bundle.of_run("proto", {}, {"ATTESTATION_SESSION": {}}, {"SUCCESS": True, "PAYLOAD": [{"RawEv": []}, {}]},
-                                role="appraisal", judged="a" * 64, against="b" * 64)
+                                role="appraisal", judged="a" * 64, against=[GoldenProvenance(source="bundle", ref="bundle/" + "b" * 64)])
     m.write(tmp_path / "bd")
     again = Bundle.load(tmp_path / "bd")
     assert again.appraisal is not None and again.appraisal.meta.judged == "a" * 64
@@ -191,7 +191,7 @@ def test_publish_round_trips_through_a_bundle_dir(proto, config, ledger, tmp_pat
     rec = publish_measurement(Bundle.load(tmp_path / "bd"), ledger, config, FakeSummarizer())
     assert ledger.get(rec.bid).response_sha256 == rec.response_sha256
     with pytest.raises(LedgerError, match="role is appraisal"):
-        publish_measurement(Bundle.of_run("p", {}, {}, {}, role="appraisal", judged="a" * 64, against="b" * 64), ledger, config, FakeSummarizer())
+        publish_measurement(Bundle.of_run("p", {}, {}, {}, role="appraisal", judged="a" * 64, against=[GoldenProvenance(source="bundle", ref="bundle/" + "b" * 64)]), ledger, config, FakeSummarizer())
 
 
 def test_an_unsigned_package_never_publishes(proto, config, ledger):

@@ -1,0 +1,218 @@
+{
+  "TERM_CONSTRUCTOR": "bseq",
+  "TERM_BODY": [
+    "both_paths",
+    {
+      "TERM_CONSTRUCTOR": "bseq",
+      "TERM_BODY": [
+        "both_paths",
+        {
+          "TERM_CONSTRUCTOR": "bseq",
+          "TERM_BODY": [
+            "both_paths",
+            {
+              "TERM_CONSTRUCTOR": "bseq",
+              "TERM_BODY": [
+                "both_paths",
+                {
+                  "TERM_CONSTRUCTOR": "bseq",
+                  "TERM_BODY": [
+                    "both_paths",
+                    {
+                      "TERM_CONSTRUCTOR": "bseq",
+                      "TERM_BODY": [
+                        "both_paths",
+                        {
+                          "TERM_CONSTRUCTOR": "bseq",
+                          "TERM_BODY": [
+                            "both_paths",
+                            {
+                              "TERM_CONSTRUCTOR": "bseq",
+                              "TERM_BODY": [
+                                "both_paths",
+                                {
+                                  "TERM_CONSTRUCTOR": "bseq",
+                                  "TERM_BODY": [
+                                    "both_paths",
+                                    {
+                                      "TERM_CONSTRUCTOR": "bseq",
+                                      "TERM_BODY": [
+                                        "both_paths",
+                                        {
+                                          "TERM_CONSTRUCTOR": "bseq",
+                                          "TERM_BODY": [
+                                            "both_paths",
+                                            {
+                                              "TERM_CONSTRUCTOR": "bseq",
+                                              "TERM_BODY": [
+                                                "both_paths",
+                                                {
+                                                  "TERM_CONSTRUCTOR": "bseq",
+                                                  "TERM_BODY": [
+                                                    "both_paths",
+                                                    {
+                                                      "TERM_CONSTRUCTOR": "asp",
+                                                      "TERM_BODY": {
+                                                        "ASP_CONSTRUCTOR": "ASPC",
+                                                        "ASP_BODY": {
+                                                          "ASP_ID": "readfile",
+                                                          "ASP_TARG_ID": "SysModel/Abstract_Definitions.sysml"
+                                                        }
+                                                      }
+                                                    },
+                                                    {
+                                                      "TERM_CONSTRUCTOR": "asp",
+                                                      "TERM_BODY": {
+                                                        "ASP_CONSTRUCTOR": "ASPC",
+                                                        "ASP_BODY": {
+                                                          "ASP_ID": "readfile",
+                                                          "ASP_TARG_ID": "SysModel/Devices.sysml"
+                                                        }
+                                                      }
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "TERM_CONSTRUCTOR": "asp",
+                                                  "TERM_BODY": {
+                                                    "ASP_CONSTRUCTOR": "ASPC",
+                                                    "ASP_BODY": {
+                                                      "ASP_ID": "readfile",
+                                                      "ASP_TARG_ID": "SysModel/GUMBO_Library.sysml"
+                                                    }
+                                                  }
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "TERM_CONSTRUCTOR": "asp",
+                                              "TERM_BODY": {
+                                                "ASP_CONSTRUCTOR": "ASPC",
+                                                "ASP_BODY": {
+                                                  "ASP_ID": "readfile",
+                                                  "ASP_TARG_ID": "SysModel/Isolette.sysml"
+                                                }
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "TERM_CONSTRUCTOR": "asp",
+                                          "TERM_BODY": {
+                                            "ASP_CONSTRUCTOR": "ASPC",
+                                            "ASP_BODY": {
+                                              "ASP_ID": "readfile",
+                                              "ASP_TARG_ID": "SysModel/Isolette_Data_Model.sysml"
+                                            }
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "TERM_CONSTRUCTOR": "asp",
+                                      "TERM_BODY": {
+                                        "ASP_CONSTRUCTOR": "ASPC",
+                                        "ASP_BODY": {
+                                          "ASP_ID": "readfile",
+                                          "ASP_TARG_ID": "SysModel/Isolette_Environment.sysml"
+                                        }
+                                      }
+                                    }
+                                  ]
+                                },
+                                {
+                                  "TERM_CONSTRUCTOR": "asp",
+                                  "TERM_BODY": {
+                                    "ASP_CONSTRUCTOR": "ASPC",
+                                    "ASP_BODY": {
+                                      "ASP_ID": "readfile",
+                                      "ASP_TARG_ID": "SysModel/Isolette_Properties.sysml"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "TERM_CONSTRUCTOR": "asp",
+                              "TERM_BODY": {
+                                "ASP_CONSTRUCTOR": "ASPC",
+                                "ASP_BODY": {
+                                  "ASP_ID": "readfile",
+                                  "ASP_TARG_ID": "SysModel/Monitor.sysml"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "TERM_CONSTRUCTOR": "asp",
+                          "TERM_BODY": {
+                            "ASP_CONSTRUCTOR": "ASPC",
+                            "ASP_BODY": {
+                              "ASP_ID": "readfile",
+                              "ASP_TARG_ID": "SysModel/Operator_Interface.sysml"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "TERM_CONSTRUCTOR": "asp",
+                      "TERM_BODY": {
+                        "ASP_CONSTRUCTOR": "ASPC",
+                        "ASP_BODY": {
+                          "ASP_ID": "readfile",
+                          "ASP_TARG_ID": "SysModel/Regulate.sysml"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "TERM_CONSTRUCTOR": "asp",
+                  "TERM_BODY": {
+                    "ASP_CONSTRUCTOR": "ASPC",
+                    "ASP_BODY": {
+                      "ASP_ID": "readfile",
+                      "ASP_TARG_ID": "SysModel/Thermostat.sysml"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "TERM_CONSTRUCTOR": "asp",
+              "TERM_BODY": {
+                "ASP_CONSTRUCTOR": "ASPC",
+                "ASP_BODY": {
+                  "ASP_ID": "hashfile_many",
+                  "ASP_TARG_ID": "SysLib/hamr-aadl"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "TERM_CONSTRUCTOR": "asp",
+          "TERM_BODY": {
+            "ASP_CONSTRUCTOR": "ASPC",
+            "ASP_BODY": {
+              "ASP_ID": "hashfile",
+              "ASP_TARG_ID": "Tool/hamr"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "TERM_CONSTRUCTOR": "asp",
+      "TERM_BODY": {
+        "ASP_CONSTRUCTOR": "ASPC",
+        "ASP_BODY": {
+          "ASP_ID": "run_command_hamr",
+          "ASP_TARG_ID": "hamr.tipe.result"
+        }
+      }
+    }
+  ]
+}

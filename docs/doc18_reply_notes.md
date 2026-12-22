@@ -1,0 +1,320 @@
+# Working notes: decisions on docs/18 (hamr-assurance-planning), 2026-12-22
+
+Running record of Adam's decisions on John Hatcliff's
+`docs/18-declaration-schemas-compared.md` (written against cvm-ledger `7ef2b38`).
+The reply was drafted from these notes and pushed as `docs/19-declaration-schemas-reply.md` of
+`santoslab/hamr-assurance-planning` (commit `1074385`).
+
+## Decisions
+
+1. **Strategy and instance data are separated (§8.6 Q1, §8.4 item 1). ACCEPTED.**
+   - `artifacts.yaml` becomes a specification blessed once per HAMR release;
+     every installation of that release shares the blessing (confirmed).
+     It describes artifact classes (templates) and covers every
+     attestation-relevant artifact generated or developed in a HAMR workflow,
+     possibly every artifact.
+   - A separate tool or translation step maps the templates to the concrete
+     file instances of a given project.
+   - The instance data is derivable from the blessed model and the codegen
+     report, so the project instance file can be a generated artifact anchored
+     to the promote, with no approval of its own.
+
+2. **The content-class table is part of what is approved (§8.6 Q2). ACCEPTED, and widened.**
+   - Abstract artifact descriptions are mapped to *protocol templates*: the
+     Copland protocol, the ASP implementations and the CVM configuration, but
+     WITHOUT project-specific ASP arguments.
+   - That mapping, from abstract artifacts to the protocol templates that
+     measure them, is what is blessed, once per HAMR release.
+   - Consequence to work out: today a protocol's blessed configuration
+     includes its arguments (paths, file lists, target ids are inside the
+     term the CVM digests). Blessing a template means the configuration
+     check must separate the template from the arguments.
+
+3. **One acceptance per judgment family, not per instance (§8.6 Q3). ACCEPTED.**
+   - A judgment family (`VerusVerified(c)`, `GumboVerusConsistent(c)`, …) is
+     reviewed and blessed once, with the templates of decision 2, in the same
+     per-release blessing.
+   - No per-component (per-thread) blessing by a protocol author. The same
+     holds for the other indices: per model file, per clause.
+   - Consequence to work out: `protocol: blessed` must mean "this run is an
+     instance of the blessed template", not "equals a blessed run of this
+     same instance". The current per-chain blessing of a `judge/` measurement
+     goes away or changes meaning.
+
+4. **Identifiers: John's §5 proposal. ACCEPTED in full.**
+   - The short component name is the id: `incrementer`, not
+     `incrementer_incrementer`; the crate name is derived from it.
+   - Artifact ids take our `Kind/instance.facet` form; judgment instances
+     likewise (`VerusVerified/{c}`).
+   - The dot stays, with the kind-decides rule: a kind whose instances are
+     files takes everything after the slash as the path
+     (`SysModel/Regulate.sysml`); a kind whose instances are components takes
+     `instance.facet` (`CompImpls/incrementer.woven`). Kinds are declared, so
+     an id is always parseable.
+   - Tools are `Tool/…`; the model libraries are `SysLib/…`, an input.
+   - One judgment name across all three sources: `VerusVerified(c)`.
+   - The spelling is *judgment*.
+   - To say in the reply (not one of the four): our `CodegenInSync` and
+     `GenCodeAnchored` already name the two halves John's §6 asks to be named;
+     the formalization's `CodegenInSync` is their conjunction.
+
+5. **Conformance is checked on every protocol, by a separate tool, outside the CVM (§8.6 Q4). DECIDED.**
+   - Yes to John's question: the check applies to every protocol, compiled or
+     hand-written; "by construction" is dropped.
+   - The check does NOT belong inside the CVM. The CVM records the protocol
+     it ran and its configuration, through the existing prov mechanism.
+   - A separate tool checks conformance to the approved protocol template.
+   - Not adopted: a new CVM slot over the term's skeleton (the "in-CVM"
+     option of the walk-through).
+   - Consequences to work out: (a) the chain of trust is signature → prov
+     digests of the run's documents → the archived documents → the
+     conformance tool → the blessed template; (b) the `input:*` slots then
+     only need to tie the archive to the run (as `input:evidence` does
+     today), no longer to a blessed run of the same instance; (c) where the
+     tool lives, who trusts it, and how its result is recorded.
+
+6. **Developer code is recorded, not blessed (gap 5). DECIDED.**
+   - The mapping document's reading (§2.4) stands; the ontology draft's
+     `established: blessed, by: developer` for `CompImpls` is the error.
+   - Developer code is measured and signed as an input of the judgments
+     that read it, under the always-pass companion, and judged by its tests
+     and proofs, never against an approved copy. An ordinary edit refuses
+     nothing and needs no blessing.
+   - Consequences to work out: a third `established` value (`recorded`);
+     the recording guard, now confined to a promote's own outputs, admits
+     artifacts declared that way; `Complete` has no head obligation for
+     them; the `bless-component` act leaves `workflow.yaml`.
+   - `CompTests`, `Scaffold` and `Schedule` are recorded too (confirmed).
+   - PROVISIONAL for those three: revisit if they turn out to have
+     different semantics from developer code. Known reasons they might:
+     `Scaffold` holds `Cargo.toml` and the toolchain pins, and an edit
+     there can change a build or a proof (John's §6); a `Schedule` has a
+     validity judgment with a review half (`ScheduleValid`).
+   - Unchanged by this: the woven region inside the same file stays
+     anchored to the promote (gap 11); a human sign-off is a real blessing
+     under the reviewer's key (gap 9).
+
+7. **The woven region: one bytes measurement, judged by a region-aware companion (gap 11). DECIDED.**
+   - The file that holds woven regions (a component's `_app.rs`) is measured
+     once, whole, as `bytes`.
+   - Its companion is region-aware: the current file bytes are the evidence,
+     the promote head's bytes of the same file are the golden, passed as the
+     appraisal argument. It cuts the marker regions from both and passes only
+     when every region matches, ignoring everything outside the markers; a
+     refusal names the region.
+   - So: developer code is recorded (decision 6), except that the generated
+     regions inside it are anchored to the promote, by the stack, in one
+     measurement. The verdict's `anchored` reflects it.
+   - Later tools may still derive finer things (clauses) from the same
+     archived bytes.
+   - Not adopted: a measured artifact per marker region (option B); a
+     consumer-only comparison (plain option A).
+   - Set aside, to explore later as its own issue: confidentiality of whole
+     application source in a replicated ledger.
+   - To build: a new appraiser in asp-libs (the marker matching exists in
+     `readfile_marker_range`); an ASP id for this file kind so it can carry
+     that companion; the promote records the same file under a recording id.
+   - Consequence for the ontology: this replaces `CompImpls/{c}.woven` as a
+     view of a `digest-map`; the file is `bytes`, and the woven regions are a
+     property of how it is judged, not a separate measured artifact.
+
+8. **The promote is mechanical and is not gated on blessing (§8.6 Q5, and the workflow). DECIDED.**
+   - The only human approval when the model changes is the administrator's
+     blessing of the model. The administrator does not bless promotes.
+   - A codegen run records what it read and what it wrote under one
+     signature, and its head advances on ONE condition: HAMR exited cleanly.
+     A failed run never becomes the reference.
+   - Codegen is NOT gated on its inputs matching blessed heads. The run's
+     appraisal still reports `anchored`; it does not decide whether the head
+     advances.
+   - Codegen is NOT gated on `ModelWellFormed`. That judgment is still
+     measured and checked; it gates nothing here.
+   - Two notions, now separate: *reference* (what codegen last produced;
+     generated code on disk is anchored to it) and *sanctioned* (that run's
+     inputs were the blessed model, libraries and tool: `CodegenInSync`,
+     established afterwards by comparison, an obligation of `Complete`).
+   - Blessing may follow codegen: if the administrator later blesses the
+     bytes a promote already read, the comparison holds with no second run.
+   - The promote head is advanced by a pipeline party with its own key, so a
+     mechanical act is distinguishable from a human sanction (proposed in
+     the walk-through; not contradicted, not separately confirmed).
+   - Answer to John's Q5, first half: adding a component needs ONE approval,
+     the administrator's blessing of the changed model. Nothing about
+     strategy, templates, protocol instances, the instance file, or the
+     promote. Second half: the other components' references remain usable
+     (chains are per artifact); judgments reading a shared file that was
+     re-blessed must be re-run, with no approval.
+   - Consequences to work out: `workflow.yaml`'s `promote-codegen` loses its
+     `ModelWellFormed` and `ModelSanctioned` requirements and its
+     administrator; the example's scene 5 and the design text ("blessed only
+     when its inputs are anchored") change; `bless`/advance of a promote
+     checks the result slot only.
+
+9. **The instance file stays in the design as an intermediate artifact. DECIDED, for now.**
+   - "Instance file" = the project-specific half of decision 1: the
+     component list, which concrete files instantiate each artifact template
+     and where, and the values a protocol template leaves open (John's
+     "project file", his layer 3).
+   - It is not computed on demand and discarded; it is an artifact a later
+     tool reads.
+   - A second tool takes the instance file and populates the ASP arguments,
+     turning protocol templates into concrete protocols. It need NOT be
+     trusted: the conformance tool checks its output on both halves, the
+     shape against the blessed template and the arguments against the
+     instance file (confirmed).
+   - The tool that derives the instance file is trusted, per release, or
+     backed by a simpler validator; checking its derivation in full is
+     the same computation as running it (confirmed).
+   - Noted: the instance data has two origins. Known before codegen: the
+     model files, the libraries, the tool's location (from the project
+     layout; needed before the model can be blessed). Known after codegen:
+     components, generated files, marker regions (from the codegen report).
+     Only the second part can be anchored to a promote.
+   - Tool chain as it now stands: (T1) derive the instance file from the
+     project layout and the codegen report; (T2) concretize the templates
+     with it; (C) the conformance tool of decision 5 checks every concrete
+     protocol.
+
+10. **A judgment may name a view as a target; the parent file is what is measured (gap 10). DECIDED: option 3.**
+   - The target id is the view (`CompContracts/{c}`). The parent file is read
+     once, whole, as `bytes`. A region-aware companion judges only the
+     view's region, against the parent's reference: the blessed head for a
+     view of a blessed file, the promote head for a view of generated
+     content.
+   - One row per judgment, at the granularity of the claim. No second
+     `reads` list, no consumer-side cutting. This is the alternative John
+     offers at the end of his §4, and it answers his "decide it on purpose".
+   - Decision 7 (the woven region) is one instance of this rule.
+   - Staleness is handled inside the stack: re-appraising a stored
+     measurement against a moved head costs no tool run; it passes when the
+     judgment's region is unchanged and fails when it changed.
+   - How a target is judged follows from its declaration: blessed, against
+     its own chain; generated, against the promote; recorded, against
+     nothing; a view, its parent's reference on the region only.
+   - A tool that reads whole files keeps whole files as targets
+     (`ModelWellFormed`). A narrow row is a promise about what the judgment
+     depends on, reviewed once per release with its template.
+   - Not adopted: files only (option 1); two rows with a consumer overlay
+     (option 2, John's `overlay.yaml` `reads`).
+   - To build: a trusted cutter per region kind, shipped with the release
+     (marker regions; GUMBO blocks located by part definition); the
+     component travels as an argument so the companion knows the region.
+   - Exposed by the sketch, to say in the reply: `GumboVerusConsistent/{c}`
+     has a third condition, that the promote ran over the same contract
+     region (the in-sync comparison at region granularity); the template
+     should name it. And `VerusVerified/{c}` reads the application file
+     under two declarations (recorded; woven anchored) in one measurement.
+   - Shape of a judgment template, as shown to Adam and accepted: `claim`;
+     `evidence` with `targets` (views allowed), `commands`, `requires`,
+     `protocol` naming the per-release template; `premises`. Families are
+     written with `{c}`; nothing project-specific appears.
+
+11. **Per-clause results: per-component judgments, clause detail in the refusal, per-clause audit by command (gap 2). DECIDED.**
+   - Terms: a *contract* is a component's whole GUMBO block
+     (`CompContracts/{c}`); a *clause* is one named assumption, guarantee or
+     case inside it. A contract's clauses are spread over several marker
+     regions of the application file.
+   - A judgment is per component and covers the whole contract and the whole
+     woven regions. No judgment, run, chain or record per clause.
+   - The region-aware companion cuts at clause names, found by content in
+     both the model and the woven code. A refusal names the clauses that
+     differ, in a structured form, and flags a difference outside any clause.
+   - It is our appraisal result, not HAMR's verdict. "A clause failed" is a
+     byte comparison: against the blessed model, against what the promote
+     wove, or the promote translated a different version than is now
+     blessed. That HAMR translates correctly is a premise.
+   - HAMR's attestation report supplies only the clause names, through the
+     instance file, so results can be labelled and a consumer knows the full
+     list. A pass covers every listed clause; a short list cannot cause a
+     false pass, only an unlabelled difference.
+   - Per-clause evidence is obtained by the audit command of decision 12.
+   - Requirement rows and system properties, the other two reported
+     families, are accepted in principle as the same mechanism with different
+     cutters, and deferred (confirmed).
+
+12. **Per-clause audit from the evidence is a requirement. STATED by Adam; to be added to the design.**
+   - Whatever form per-clause results take, there must be a mechanism to
+     audit the integrity of each clause from the evidence bundles.
+   - On success: a way to extract evidence that the clause matches and is
+     derived from a blessed specification.
+   - On failure: a pointer to the evidence that shows the failure.
+   - Status (assessed in the walk-through): the material exists, the mechanism does
+     not. Archived under signatures today: the judged bytes, the goldens an
+     appraisal used (inside its archived request, bound by the signed
+     `input:evidence` digest), and the bids linking appraisal, judged
+     measurement, references and blessings. Missing: the clause cutter as a
+     shared library; an audit verb that walks the chain and extracts both
+     sides of a clause; a structured refusal carrying clause names and
+     evidence locators; the region-level in-sync comparison that completes
+     "derived from a blessed specification".
+
+13. **`{c}` in commands and judgments; one run per component (gap 8). DECIDED.**
+   - `{c}` may appear in tool commands and in judgments, as it does in
+     artifact ids: `verus.verify/{c}`, `VerusVerified/{c}`. Templates are
+     blessed per release; instances are checked, not blessed.
+   - A per-component judgment is one run per component, not one run over
+     the workspace: an edit to one thread re-runs that thread's judgment only.
+   - A family says what it covers by naming the kind it is one per
+     (`one-per: <Kind>`; the field name is a placeholder). It is
+     instantiated once for each instance of that kind the instance file
+     lists; `{c}` takes the instance's name. A family with no `one-per` is a
+     single judgment for the project (`ModelWellFormed`).
+   - No conditions on components and no attribute vocabulary. A difference
+     that matters to judgments is a difference of kind: Rust and C
+     component code are separate kinds (placeholders `RustImpl`, `CImpl`),
+     so `VerusVerified/{c}` is one per Rust implementation and is never
+     instantiated for a C-only component.
+   - Isolette facts behind this: every component has a C file (`_user.c`);
+     eleven also have a Rust crate with `_app.rs`; seven have GUMBO
+     contracts per HAMR's attestation report.
+   - **TO ASK JOHN in the reply** (not yet understood on our side): how C and Rust component files are treated differently in the
+     HAMR workflow. What each is for in a Rust component (is the C file glue
+     or application code?); which judgments apply to C-only components;
+     whether C files carry woven or generated regions; what the right kind
+     names are, since his inventory already names these artifacts.
+
+14. **A human sign-off is a blessing under the reviewer's key (gap 9). CONFIRMED.**
+   - As the mapping document §2.4 already says: a reviewer blesses a
+     measurement of the reviewed bytes under their own key; that chain's
+     head is the current sign-off, and a later refusal means the subject
+     changed since. It records which bytes were signed off, never why.
+   - In the ontology: a reviewer party, and the reviewed artifact declared
+     `established: blessed, by: reviewer`; the judgment
+     (`ExternalBodyJustified/{c}`) anchors it. This is the one case where
+     developer-side content has a blessed chain (compare decision 6).
+
+15. **An omitted component is caught by derivation and enumeration (§8.6 Q5, last part). CONFIRMED.**
+   - The instance file is anchored like any generated file, so a later edit
+     is refused.
+   - The conformance tool derives the instance data again from the promote's
+     archived reports and compares. The codegen report and the attestation
+     report are therefore archived as `bytes`, not hashed.
+   - `Complete` checks every judgment family against every instance of the
+     kind it is one per, reading the lists from the promote head's archive,
+     never from disk, and requires that promote to be in sync with the
+     blessed model.
+   - Stated premise, not checked: HAMR's reports list every component (and
+     contract, and clause) of the model. That is trust in the blessed tool.
+     No second SysML reader is built to cross-check it.
+
+## Questions to put to John in the reply
+
+- **C and Rust component files** (from decision 13): how they are treated
+  differently in the HAMR workflow; the role of the C file in a Rust
+  component; which judgments apply to C-only components; whether C files
+  have generated regions; the right names for the kinds.
+- **Naming the two halves of `CodegenInSync`** (from decision 4): ours and
+  `GenCodeAnchored` already do; the formalization's is their conjunction.
+
+## Not yet decided
+
+Nothing from John's document. The walk-through covered §8.6 Q1–Q5 and gaps
+1, 2, 5, 8, 9, 10, 11 and the identifiers. Not walked through, by his own
+marking: gaps 3 and 4 (the overlay, or now covered by views as targets),
+6 (deferred), 7 (confirmed reading), 12 (a hand-written protocol).
+
+Set aside by Adam for later, outside this reply:
+- confirmation that promote heads are advanced by a pipeline party with its
+  own key (proposed, not contradicted);
+- confidentiality of whole application source in a replicated ledger;
+- whether `CompTests`, `Scaffold`, `Schedule` differ from developer code.

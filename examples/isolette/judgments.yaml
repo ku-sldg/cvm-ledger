@@ -57,12 +57,12 @@ judgments:
         discharged-by: none
 
   ModelSanctioned:
-    claim: the current model and library heads are administrator-signed, and the latest authorized ModelWellFormed appraisal is anchored to exactly them
+    claim: the current model and library heads are administrator-signed, and the latest passed ModelWellFormed appraisal is anchored to exactly them
     evidence:
       requires: [bless/SysModel/*, bless/SysLib/hamr-aadl, judge/ModelWellFormed]
       compare:                                          # offline: ledger records, no CVM run, no protocol
         heads:     {chains: [bless/SysModel/*, bless/SysLib/hamr-aadl], signed-by: administrator}
-        appraisal: {judgment: ModelWellFormed, latest: true, passed: true, authorized: true}
+        appraisal: {judgment: ModelWellFormed, latest: true, passed: true}   # passed: result clean, anchored, protocol and stack as blessed
         anchored-to: heads                              # the appraisal's golden_provenance names exactly those heads
     premises:
       administrator-key-is-genuine:
@@ -79,9 +79,9 @@ judgments:
       obligations:                                      # built-in; the tool derives the instances from the blessed declarations
         - artifact-has-head                             # every blessed artifact has a bless/ head; every generated one a slot at its promote/ head
         - head-signed-by-declared-party                 # each head's signer is the artifact's `by`
-        - judgment-holds                                # every judgment in judgments.yaml: latest appraisal passed, anchored, authorized; offline ones evaluated in place
+        - judgment-holds                                # every judgment in judgments.yaml: latest appraisal passed (result clean, anchored, protocol and stack as blessed); offline ones evaluated in place
         - evidence-current                              # each appraisal's golden_provenance names exactly the current heads, all from one snapshot
-        - protocol-authorized                           # every appraisal's configuration components passed against its protocol's own head
+        - protocol-blessed                              # every appraisal relied on reads `protocol: blessed`
         - primitive-anchored                            # the prov self and asp:* slots of every bundle relied on match the Primitive/* heads of attestation-stack.yaml
       records: {obligations: all, premises: all}        # the record lists every obligation, met or open, with reasons and bids, and every undischarged premise
     premises:

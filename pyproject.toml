@@ -7,7 +7,7 @@ name = "cvm-ledger"
 version = "0.1.0"
 description = "Run Copland protocols on the CVM and record the evidence bundles in an immudb ledger"
 requires-python = ">=3.11"
-dependencies = ["pydantic>=2.0"]
+dependencies = ["pydantic>=2.0", "pyyaml>=6"]
 
 [project.scripts]
 cvm-ledger = "cvm_ledger.cli:main"

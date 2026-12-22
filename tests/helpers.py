@@ -174,9 +174,11 @@ def verdict_bytes(sp, drift=(), nonces=None, judged_inputs=None):
     """A synthetic appraiser: golden_b64 must equal the value the judged
     event measured ("" = pass); check_nonce compares its golden to the nonce
     it judged; sig_appr always passes."""
-    if sp.asp == "sig_appr":
+    if sp.asp in ("sig_appr", "magic_appr"):
         return b""
     golden = sp.args.get("golden_b64")
+    if str(sp.args.get("asp_targid", "")).endswith(".result"):  # a live appraiser: the tool's exit, whatever the golden
+        return b"exit 1" if sp.args["asp_targid"] in drift else b""
     if sp.asp == CHECK_NONCE_ASP:
         return b"" if golden and base64.b64decode(golden) == (nonces or {}).get(sp.args["_nonce_id"]) else b"nonce does not match the golden challenge"
     if golden is None:

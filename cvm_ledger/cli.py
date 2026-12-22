@@ -8,7 +8,7 @@ import sys
 import tempfile
 from typing import List, Optional
 
-from .appraise import appraise, attest, interpret, publish_appraisal, run_appraisal
+from .appraise import ACCEPTED_ON, accepted, appraise, attest, classify, held, interpret, publish_appraisal, reading, run_appraisal
 from .bundle_dir import Bundle
 from .common import LedgerError
 from .config import CvmConfig, LedgerConfig
@@ -30,16 +30,41 @@ def _summarizer() -> VerifiedSummarizer:
     return VerifiedSummarizer(CvmConfig().evidence_tools)
 
 
-def print_verdict(components: List[Component]) -> int:
-    """`verdict: pass` or the failing components; the exit code."""
-    failing = [c for c in components if not c.passed]
-    if overall(components):
-        print(f"verdict: pass ({len(components)} components)")
-        return EXIT_OK
-    print(f"verdict: FAIL ({len(failing)} of {len(components)} components)")
-    for c in failing:
-        print(f"  {c.targ_id or c.target_asp}: {c.appr_asp}: {c.reason or 'failed'}")
-    return EXIT_FAILED_VERDICT
+def print_verdict(components: List[Component], classes: Optional[List[str]] = None, provenance: Optional[list] = None,
+                  strict: bool = False) -> int:
+    """The reading and every failing component. Under an ontology a run is
+    `accepted` when its integrity, results and anchoring held, and `passed`
+    when every class did; the exit code follows the first, or the second
+    with `strict`. What does not count is named, not itemized."""
+    n = len(components)
+    if classes is None:
+        failing = [c for c in components if not c.passed]
+        if components and not failing:
+            print(f"verdict: pass ({n} components)")
+            return EXIT_OK
+        print(f"verdict: FAIL ({len(failing)} of {n} components)")
+        for c in failing:
+            print(f"  {c.targ_id or c.target_asp}: {c.appr_asp}: {c.reason or 'failed'}")
+        return EXIT_FAILED_VERDICT
+    r = reading(components, classes, provenance or [])
+    ok = accepted(components, classes, strict)
+    word = "passed" if r["passed"] else ("accepted" if ok else "FAIL")
+    parts = [f"{n} components", *([f"result {r['result']}"] if r["result"] != "none" else []),
+             "anchored" if r["anchored"] else "not anchored", f"protocol {r['protocol']}", f"stack {r['stack']}"]
+    print(f"verdict: {word} ({'; '.join(parts)})")
+    failing = [(c, k) for c, k in zip(components, classes) if not held(c, k)]
+    lines: dict = {}  # a repeated slot (asp:<id> once per dispatch) is one line
+    for c, k in failing:
+        if strict or k in ACCEPTED_ON:
+            reason = c.reason or ("recorded, not judged" if c.passed else "failed")
+            line = f"  [{k}] {c.targ_id or c.target_asp}: {c.appr_asp}: {reason}"
+            lines[line] = lines.get(line, 0) + 1
+    for line, times in lines.items():
+        print(line + (f" (x{times})" if times > 1 else ""))
+    for k in dict.fromkeys(k for _c, k in failing if not (strict or k in ACCEPTED_ON)):
+        names = list(dict.fromkeys(c.targ_id or c.target_asp for c, kk in failing if kk == k))
+        print(f"  (not counted) [{k}] {', '.join(names)}")
+    return EXIT_OK if ok else EXIT_FAILED_VERDICT
 
 
 def _publish(bundle: Bundle, ledger, config: LedgerConfig) -> int:
@@ -48,7 +73,7 @@ def _publish(bundle: Bundle, ledger, config: LedgerConfig) -> int:
         return EXIT_OK
     rec, components = publish_appraisal(bundle, ledger, config, _summarizer())
     print(rec.bid)
-    return print_verdict(components)
+    return print_verdict(components, classify(ledger, rec.inputs[0].bid, components), rec.golden_provenance)
 
 
 def cmd_measure(args) -> int:
@@ -91,19 +116,20 @@ def cmd_appraise(args) -> int:
         bundle = run_appraisal(_client(), ledger, args.bid, _summarizer(), args.against)
         components = interpret(bundle, _summarizer())
         print(bundle.write(args.out or tempfile.mkdtemp(prefix="cvm-ledger-")))
-        return print_verdict(components)
+        return print_verdict(components, classify(ledger, args.bid, components), bundle.meta.against, args.strict)
     rec, components = appraise(_client(), ledger, config, _summarizer(), args.bid, args.against)
     print(rec.bid)
-    return print_verdict(components)
+    return print_verdict(components, classify(ledger, args.bid, components), rec.golden_provenance, args.strict)
 
 
 def cmd_attest(args) -> int:
     config = LedgerConfig()
-    measurement, appraisal, components = attest(_client(), open_ledger(config), config, _summarizer(),
+    ledger = open_ledger(config)
+    measurement, appraisal, components = attest(_client(), ledger, config, _summarizer(),
                                                 ProtocolDir.load(args.protocol_dir), args.against)
     print(measurement.bid)
     print(appraisal.bid)
-    return print_verdict(components)
+    return print_verdict(components, classify(ledger, measurement.bid, components), appraisal.golden_provenance, args.strict)
 
 
 def _report(report, verb: str = "") -> int:
@@ -158,6 +184,13 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--no-publish", action="store_true", help=f"write {what} instead of publishing")
         sp.add_argument("-o", "--out", metavar="BUNDLE_DIR", help="where --no-publish writes (default: a temp dir)")
 
+    def judging(sp) -> None:
+        sp.add_argument("--against", metavar="[CHAIN=]REF", action="append",
+                        help="a measurement bid or blessing/<bid> in place of a chain's head; bare, the protocol's own chain; "
+                             "<chain>=<ref> for another (repeatable; under an ontology)")
+        sp.add_argument("--strict", action="store_true",
+                        help="under an ontology: exit 0 only when every class held, the protocol and the stack as blessed included")
+
     m = sub.add_parser("measure", help="run a protocol dir's term and publish the bundle")
     m.add_argument("protocol_dir")
     no_publish(m, "a bundle dir")
@@ -182,13 +215,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     ap = sub.add_parser("appraise", help="judge a stored measurement against the reference")
     ap.add_argument("bid")
-    ap.add_argument("--against", metavar="REF", help="a measurement bid or blessing/<bid> (default: latest blessing)")
+    judging(ap)
     no_publish(ap, "the appraisal bundle dir")
     ap.set_defaults(fn=cmd_appraise)
 
     at = sub.add_parser("attest", help="measure, publish, then appraise")
     at.add_argument("protocol_dir")
-    at.add_argument("--against", metavar="REF")
+    judging(at)
     at.set_defaults(fn=cmd_attest)
 
     loc = "a directory, immudb://user@host:port/db, or git:<clone path>"

@@ -1,0 +1,5 @@
+{
+  "id": "promote/hamr.codegen",
+  "ontology": "../../artifacts.yaml",
+  "description": "Promote: the model, the libraries and the tool, then HAMR codegen in place, then what it generated; one signature. Inputs are judged against their bless/ heads; outputs are recorded, not judged."
+}

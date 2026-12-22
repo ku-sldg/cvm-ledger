@@ -17,6 +17,7 @@ NONCE_BYTES = 32
 MEASUREMENT_NONCE_ID = 1
 APPRAISAL_NONCE_ID = 2
 CHECK_NONCE_ASP = "check_nonce"
+RECORDING_APPR = "magic_appr"  # passes whatever it is given: a target under it is recorded, not judged
 NONCE_EVT = "<nonce_evt>"  # the layout's label for a nonce slot
 
 

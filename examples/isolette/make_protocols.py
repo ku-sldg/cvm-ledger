@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Protocol directories for the isolette example (docs/hamr_kinds_mapping.md
-§2–§3), written from the SysML tree and the codegen report. No goldens: the
-ledger takes them from the reference bundle. Paths are this machine's."""
+"""Protocol directories for the isolette example, one per chain of
+artifacts.yaml (docs/artifact_ontology.md §4): a bless/ protocol per blessed
+input, the promote of hamr.codegen, and the judgment protocols. Target ids
+are the ontology's artifact ids; the ledger resolves each one's golden
+through the ontology, so no directory holds a golden and no judgment
+protocol repeats a sanction. Hand-written stand-in for the compiler: the
+file lists come from the codegen report, the paths are this machine's."""
 
 from __future__ import annotations
 
@@ -13,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from cvm_ledger.copland import with_asp_targids  # noqa: E402
+from cvm_ledger.ontology import Ontology  # noqa: E402
 
 WS = Path(os.environ.get("CVM_WS", Path.home() / "Claude_workspace"))
 ISL = WS / "INSPECTA-models" / "isolette"
@@ -22,7 +27,9 @@ REPORT = MICROKIT / "reporting" / "codegen_report_sysml.json"
 ATT_REPORT = MICROKIT / "attestation" / "sysml_attestation_report.json"
 SYSML_LIBS = WS / "sysml-aadl-libraries"
 SIREUM_JAR = Path(os.environ.get("ISOLETTE_SIREUM_HOME", Path.home() / "Applications" / "Sireum")) / "bin" / "sireum.jar"  # the one bin/sireum runs
-OUT = Path(__file__).resolve().parent / "protocols"
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "protocols"
+ONTOLOGY = Ontology.load(HERE / "artifacts.yaml")
 
 EXTEND = {"FWD": {"FWD": "EXTEND", "_BODY": 1, "EvInSig": "NONE"}, "ATTRS": []}
 REPLACE = {"FWD": {"FWD": "REPLACE", "_BODY": 1}, "ATTRS": []}
@@ -30,6 +37,11 @@ SIG_T = {"FWD": {"FWD": "EXTEND", "_BODY": 1, "EvInSig": "ALL"}, "ATTRS": []}
 MEASURERS = ["readfile", "hashfile", "hashfile_many", "run_command_hamr"]
 COMPS = {"readfile": "goldenbytes_appr", "hashfile": "goldenbytes_appr",
          "hashfile_many": "hashfile_many_appr", "run_command_hamr": "run_command_hamr_appr", "sig": "sig_appr"}
+# Recording ids: the same binaries under the always-pass companion, for what a
+# promote itself writes. Measured and signed, judged against nothing: the head
+# they would be compared with is the one they are about to replace.
+RECORDING = {"record_hashfile": "hashfile", "record_hashfile_many": "hashfile_many"}
+COMPS.update(dict.fromkeys(RECORDING, "magic_appr"))
 
 
 def aspc(asp_id: str, targ: str) -> dict:
@@ -48,9 +60,8 @@ def chain(terms: list) -> dict:
 
 
 class Protocol:
-    def __init__(self, pid: str, name: str, description: str):
-        self.pid, self.name, self.description = pid, name, description
-        self.nodes: list = []
+    def __init__(self, chain_id: str, description: str):
+        self.chain_id, self.description = chain_id, description
         self.args: dict = {}
 
     def target(self, asp_id: str, targ: str, args: dict) -> dict:
@@ -63,13 +74,16 @@ class Protocol:
                    "Session_Context": {"ASP_Types": {**{a: EXTEND for a in self.args}, "sig": SIG_T,
                                                      **{COMPS[a]: REPLACE for a in list(self.args) + ["sig"]}},
                                        "ASP_Comps": {a: COMPS[a] for a in list(self.args) + ["sig"]}}}
-        d = OUT / self.pid
+        ONTOLOGY.check_protocol(self.chain_id, [(a, t) for a, targets in self.args.items() for t in targets], COMPS)
+        d = OUT / self.chain_id.replace("/", "_")  # the chain id holds slashes; meta.json carries it
         d.mkdir(parents=True, exist_ok=True)
         (d / "term.json").write_text(json.dumps(term, indent=2) + "\n")
         (d / "asp_args.json").write_text(json.dumps({a: with_asp_targids(t) for a, t in self.args.items()}, indent=2) + "\n")
         (d / "session.json").write_text(json.dumps(session, indent=2) + "\n")
-        (d / "manifest.json").write_text(json.dumps({"ASPS": asps, "ASP_FS_MAP": {}, "POLICY": []}, indent=2) + "\n")
-        (d / "meta.json").write_text(json.dumps({"name": self.name, "description": self.description}, indent=2) + "\n")
+        fs_map = {a: RECORDING[a] for a in self.args if a in RECORDING}  # an id the manifest maps to another's binary
+        (d / "manifest.json").write_text(json.dumps({"ASPS": asps, "ASP_FS_MAP": fs_map, "POLICY": []}, indent=2) + "\n")
+        (d / "meta.json").write_text(json.dumps({"id": self.chain_id, "ontology": "../../artifacts.yaml",
+                                                 "description": self.description}, indent=2) + "\n")
 
 
 def model_files() -> list:
@@ -80,26 +94,31 @@ def model_inputs(p: Protocol) -> list:
     return [p.target("readfile", f"SysModel/{f}", {"filepath": str(SYSML / f), "env_var": ""}) for f in model_files()]
 
 
-def tool_inputs(p: Protocol) -> list:
-    return [p.target("hashfile", "Env.HamrVersion", {"filepath": str(SIREUM_JAR), "env_var": ""}),
-            p.target("hashfile_many", "Env.SysmlLibs", {"root": str(SYSML_LIBS), "walk_dirs": ["."], "walk_suffix": ".sysml"})]
+def jar(p: Protocol) -> dict:
+    return p.target("hashfile", "Tool/hamr", {"filepath": str(SIREUM_JAR), "env_var": ""})
+
+
+def libs(p: Protocol) -> dict:
+    return p.target("hashfile_many", "SysLib/hamr-aadl", {"root": str(SYSML_LIBS), "walk_dirs": ["."], "walk_suffix": ".sysml"})
 
 
 def report_outputs() -> dict:
-    """The report's overwrittenIfExists paths, split into the §3 facets; a path the tree lacks is dropped."""
+    """The files HAMR overwrites, by the ontology's three GenCode artifacts; a path the tree lacks is dropped."""
     res = dict(json.loads(REPORT.read_text())["reports"]["entries"])["KEY_TOOL_REPORT"]["resources"]
     owned = sorted(r["path"] for r in res if r["overwrittenIfExists"] and (MICROKIT / r["path"]).is_file())
-    system = [p for p in owned if p.endswith(".system") or p.endswith(".schedule.xml")]
-    data = [p for p in owned if p.startswith("crates/data/")]
+    system = [p for p in owned if p in ("microkit.system", "monitor.microkit.system")]
+    data = [p for p in owned if p.startswith("crates/data/src/")]
     rest = [p for p in owned if p not in system and p not in data]
-    return {"GenCode": rest, "GenCode.microkit_system": system, "GenCode.data": data}
+    return {"GenCode/rest": rest, "GenCode/system": system, "GenCode/data": data}
 
 
-def gen_outputs(p: Protocol) -> list:
-    out = [p.target("hashfile", "CodegenReport", {"filepath": str(REPORT), "env_var": ""}),
-           p.target("hashfile", "Attestation.report", {"filepath": str(ATT_REPORT), "env_var": ""})]
+def gen_outputs(p: Protocol, recorded: bool = False) -> list:
+    """What codegen generates: judged in a judgment, recorded in the promote that writes it."""
+    one, many = ("record_hashfile", "record_hashfile_many") if recorded else ("hashfile", "hashfile_many")
+    out = [p.target(one, "CodegenReport", {"filepath": str(REPORT), "env_var": ""}),
+           p.target(one, "Attestation/report", {"filepath": str(ATT_REPORT), "env_var": ""})]
     for targ, files in report_outputs().items():
-        out.append(p.target("hashfile_many", targ, {"root": str(MICROKIT), "files": files}))
+        out.append(p.target(many, targ, {"root": str(MICROKIT), "files": files}))
     return out
 
 
@@ -114,27 +133,29 @@ def main() -> None:
     if OUT.exists():
         shutil.rmtree(OUT)
     for f in model_files():
-        p = Protocol(f"model_{f.removesuffix('.sysml')}", f"model({f})", f"Stage 1 sanction: the whole bytes of {f}, blessed by the administrator at review.")
+        p = Protocol(f"bless/SysModel/{f}", f"Sanction: the whole bytes of {f}, blessed by the administrator at review.")
         p.write(p.target("readfile", f"SysModel/{f}", {"filepath": str(SYSML / f), "env_var": ""}))
-    p = Protocol("tools_HamrVersion", "tools(Env.HamrVersion)", "Stage 1 sanction: the HAMR tool identity, the Sireum jar.")
-    p.write(p.target("hashfile", "Env.HamrVersion", {"filepath": str(SIREUM_JAR), "env_var": ""}))
-    p = Protocol("tools_SysmlLibs", "tools(Env.SysmlLibs)", "Stage 1 sanction: the SysML library files codegen elaborates against.")
-    p.write(p.target("hashfile_many", "Env.SysmlLibs", {"root": str(SYSML_LIBS), "walk_dirs": ["."], "walk_suffix": ".sysml"}))
+    p = Protocol("bless/Tool/hamr", "Sanction: the HAMR tool, the Sireum jar.")
+    p.write(jar(p))
+    p = Protocol("bless/SysLib/hamr-aadl", "Sanction: the SysML library files the model imports.")
+    p.write(libs(p))
 
-    p = Protocol("codegen", "codegen", "Stage 2 sanction: measure the model and tool inputs, run HAMR codegen in place, measure its reported outputs; one signature.")
-    run = p.target("run_command_hamr", "codegen", {"exe_args": codegen_cmd()})
-    p.write(chain(model_inputs(p) + tool_inputs(p) + [run] + gen_outputs(p)))
+    p = Protocol("promote/hamr.codegen", "Promote: the model, the libraries and the tool, then HAMR codegen in place, "
+                 "then what it generated; one signature. Inputs are judged against their bless/ heads; outputs are recorded, not judged.")
+    run = p.target("run_command_hamr", "hamr.codegen.result", {"exe_args": codegen_cmd()})
+    p.write(chain(model_inputs(p) + [libs(p), jar(p), run] + gen_outputs(p, recorded=True)))
 
-    p = Protocol("gencode", "gencode", "Stage 2 judgment GenCodeAnchored: the codegen outputs, no tool run.")
+    p = Protocol("judge/GenCodeAnchored", "Judgment: the generated code on disk is what the last promote produced.")
     p.write(chain(gen_outputs(p)))
 
-    p = Protocol("tipe", "tipe", "Stage 4 judgment ModelWellFormed: the model and tool inputs, then HAMR's type checker; its exit code is the verdict.")
-    run = p.target("run_command_hamr", "tipe", {"exe_args": ["hamr", "sysml", "tipe", "--sourcepath", f"{SYSML}:{SYSML_LIBS}"]})
-    p.write(chain(model_inputs(p) + tool_inputs(p) + [run]))
+    p = Protocol("judge/ModelWellFormed", "Judgment: the model and libraries type-check under the blessed HAMR; "
+                 "the type checker's exit code is the result.")
+    run = p.target("run_command_hamr", "hamr.tipe.result", {"exe_args": ["hamr", "sysml", "tipe", "--sourcepath", f"{SYSML}:{SYSML_LIBS}"]})
+    p.write(chain(model_inputs(p) + [libs(p), jar(p), run]))
 
     for d in sorted(OUT.iterdir()):
         n = sum(len(t) for t in json.loads((d / "asp_args.json").read_text()).values())
-        print(f"{d.name}: {n} targets")
+        print(f"{json.loads((d / 'meta.json').read_text())['id']}: {n} targets")
 
 
 if __name__ == "__main__":

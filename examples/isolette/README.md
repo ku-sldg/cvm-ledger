@@ -1,109 +1,114 @@
 # The isolette example: cvm-ledger in the HAMR workflow
 
-A first integration of cvm-ledger with the HAMR development workflow, on the
-SysML v2 isolette (INSPECTA-models), following
-[docs/hamr_kinds_mapping.md](../../docs/hamr_kinds_mapping.md) §2 and §3. It
-shows where the verbs and the evidence ledger sit in the workflow; it does not
-try to be complete. Everything here runs on one machine against a file-backend
-ledger under `ledger/` and uses the real CVM, the real ASPs and the real HAMR.
+The SysML v2 isolette (INSPECTA-models) attested through an artifact
+ontology. The declarations are the four YAML files here; the design is
+[docs/artifact_ontology.md](../../docs/artifact_ontology.md), and
+[docs/lifecycle_attestation_summary.md](../../docs/lifecycle_attestation_summary.md)
+is the short version. Everything runs on one machine against a file-backend
+ledger under `ledger/`, with the real CVM, the real ASPs and the real HAMR.
 
 ```bash
-./run.sh            # all six scenes, from an empty ledger
-./run.sh 3          # one scene; the ledger and bids.txt persist between runs
+./run.sh            # all eight scenes, from an empty ledger (about three minutes)
+./run.sh 6          # one scene; the ledger and bids.txt persist between runs
 ```
 
-`make_protocols.py` writes the protocol directories under `protocols/` from the
-model tree and the codegen report. Paths are this machine's: `~/Claude_workspace`
-(`CVM_WS`), the July 2026 Sireum in `~/Applications/Sireum`
-(`ISOLETTE_SIREUM_HOME`; the April build in `~/Sireum-dev` cannot parse the
-model), and `~/Claude_workspace/sysml-aadl-libraries`. Regenerate after moving
-anything.
+## The files
 
-## The protocols
+| File | What it is |
+|---|---|
+| `artifacts.yaml` | the artifacts, who establishes each, the tool and its commands |
+| `judgments.yaml` | the claims and the evidence each needs |
+| `workflow.yaml` | the acts and the judgments each requires (not enforced yet) |
+| `attestation-stack.yaml` | the CVM and ASPs as artifacts (not provisioned yet) |
+| `make_protocols.py` | writes `protocols/`, one directory per chain; a hand-written stand-in for the compiler |
+| `run.sh` | the scenes |
+| `provenance.py`, `slot.py` | print an appraisal's golden sources; print one slot of a stored bundle |
 
-| Directory | Kind (§2.1) | Targets | Measurer, companion |
-|---|---|---|---|
-| `model_<File>` ×11 | sanction | `SysModel/<File>.sysml`, whole bytes | `readfile`, `goldenbytes_appr` |
-| `tools_HamrVersion` | sanction | `Env.HamrVersion`, the Sireum jar | `hashfile`, `goldenbytes_appr` |
-| `tools_SysmlLibs` | sanction | `Env.SysmlLibs`, the 17 library files | `hashfile_many`, `hashfile_many_appr` |
-| `codegen` | sanction | the 11 models and 2 tool targets, then `codegen` (HAMR runs), then `CodegenReport`, `Attestation.report`, `GenCode`, `GenCode.microkit_system`, `GenCode.data` | as above; `run_command_hamr`, `run_command_hamr_appr` |
-| `gencode` | judgment | the five codegen outputs, no tool run | `hashfile`, `hashfile_many` |
-| `tipe` | judgment | the 13 inputs, then `tipe` (HAMR's type checker runs) | `run_command_hamr`, `run_command_hamr_appr` |
+Paths are this machine's: `~/Claude_workspace` (`CVM_WS`), the July 2026
+Sireum in `~/Applications/Sireum` (`ISOLETTE_SIREUM_HOME`; the April build in
+`~/Sireum-dev` cannot parse the model), `~/Claude_workspace/sysml-aadl-libraries`.
+Regenerate the protocols after moving anything.
 
-The `GenCode` facets are the codegen report's `overwrittenIfExists` paths (177
-files), with `*.system` and `*.schedule.xml` split out as `GenCode.microkit_system`
-and `crates/data/` as `GenCode.data`. The 99 paths HAMR writes once and never
-overwrites (`*_app.rs`, `*_user.c`, tests) are developer-owned and not targets.
+## The protocols and their chains
 
-**One correction to §2.3.** The term there is written
-`lseq( lseq( bseq(inputs), run ), bseq(outputs) )`. Under the session types
-every measurer is `EXTEND` with `EvInSig NONE`, so `lseq` would hand one
-measurement's evidence to the next and the type checker refuses the term. The
-protocols here are one `bseq both_paths` chain of inputs, run and outputs;
-`bseq` executes its branches in order, so the sequence is the same and the
-whole thing is still one signature.
+Each directory's `meta.json` gives its chain id and names `artifacts.yaml`.
+A measurement archives the ontology; its appraisal reads every target's
+golden from the chain the ontology names for that artifact.
+
+| Chain | Targets | Blessed by |
+|---|---|---|
+| `bless/SysModel/<File>.sysml` ×11 | the file, whole bytes | the administrator |
+| `bless/SysLib/hamr-aadl` | the 17 library files | the administrator |
+| `bless/Tool/hamr` | the Sireum jar | the administrator |
+| `promote/hamr.codegen` | the 13 inputs, `hamr.codegen.result` (HAMR runs), then, recorded and not judged, `CodegenReport`, `Attestation/report`, `GenCode/rest`, `GenCode/system`, `GenCode/data` | the administrator, once its inputs are anchored and HAMR exited 0 |
+| `judge/ModelWellFormed` | the 13 inputs, then `hamr.tipe.result` | the protocol author; the head pins the protocol, never a target |
+| `judge/GenCodeAnchored` | the five generated artifacts | the protocol author |
+
+Every protocol is one `bseq both_paths` chain under one signature (`lseq`
+between EXTEND/InNone ASPs fails the type check). The `GenCode` file lists
+come from the codegen report's `overwrittenIfExists` paths (321 files).
 
 ## The scenes
 
-1. **Stage 1, the administrator blesses.** `provision` of the eleven model
-   protocols and the two tool protocols: fourteen blessing chains, one head each.
-2. **Stage 1, a model file between blesses.** `attest model_Regulate` passes.
-   A line is appended to `Regulate.sysml`; `attest` exits 1 with
-   `SysModel/Regulate.sysml: goldenbytes_appr: Evidence bytes do not match golden`.
-   The edit is reverted and `attest` passes again. Nothing is re-blessed.
-3. **Stage 2, the promote.** `measure codegen`: under one signature the CVM
-   reads the model files, digests the tools, runs
-   `sireum hamr sysml codegen … -p Microkit` in place on the tree (about 15 s),
-   then digests the report and the generated files. The driver reads HAMR's own
-   slot from the stored bundle (`slot.py <bid> codegen`), and only on
-   `exit_code 0` runs `bless`. A failed run leaves a measurement in the ledger
-   and the old head in place; the first attempt of this example did exactly
-   that, when the wrong Sireum answered. The first promote rewrote 25 tracked files of the
-   models repository, including the woven blocks inside `*_app.rs`.
-4. **Stage 2, anchoring between promotes.** `provision gencode` pins the
-   judgment protocol's configuration; `attest gencode` passes. A generated
-   header is edited by hand; `attest` exits 1 with
-   `GenCode: hashfile_many_appr: … hash drift: types/include/sb_aadl_types.h`,
-   naming the path. The file is restored and `attest` passes.
-5. **Stage 4, a judgment.** `provision tipe` pins its configuration; `attest
-   tipe` runs `sireum hamr sysml tipe` under the CVM and the live companion
-   turns the exit code into the verdict. 37 components pass.
-6. **What the ledger holds.** 46 records after a clean run. `show` on the codegen head prints
-   its provenance view: the CVM's own digest and version, the digests of the
-   four request documents, and one digest per ASP binary dispatched. `show` on
-   the gencode appraisal prints its verdict and `golden_provenance`.
+1. **The administrator blesses.** `provision` of thirteen `bless/` protocols:
+   thirteen chains, one head each.
+2. **A sanctioned artifact against its own chain.** `attest` passes; a line is
+   appended to `Regulate.sysml` and it fails with
+   `[anchoring] SysModel/Regulate.sysml`; reverted, it passes.
+3. **A judgment reads thirteen chains.** `attest judge_ModelWellFormed` runs
+   HAMR's type checker and anchors each input to its own `bless/` head. It
+   is `accepted (result clean; anchored; protocol unblessed; stack
+   unblessed)`: the claim holds over sanctioned bytes, and nobody has
+   blessed the protocol that looked. With `--strict` the same run exits 1.
+   The protocol author then blesses a measurement of the protocol
+   (`provision`), and it reads `passed`.
+4. **A model edit, then one re-bless.** With `Regulate.sysml` edited, the
+   judgment fails with exactly `[anchoring] SysModel/Regulate.sysml`: the
+   type checker passed, the file is unsanctioned. The administrator
+   re-provisions that one chain; the judgment passes again with no act of
+   its own. Before this increment, `tipe` held its own copy of the model and
+   had to be re-provisioned too.
+5. **The promote.** `measure promote_hamr.codegen` runs HAMR codegen in place
+   under one signature (about 15 s). `appraise` then judges it before it is
+   blessed: the thirteen inputs against the current heads, HAMR's exit live.
+   The five outputs are measured under recording ids and judged against
+   nothing. It is accepted, and only then does the driver `bless` it.
+6. **Generated code anchored to the promote head.** The protocol author
+   blesses `judge_GenCodeAnchored`; `attest` passes. A hand edit of a
+   generated header fails with
+   `[anchoring] GenCode/rest: … hash drift: types/include/sb_aadl_types.h`;
+   restored, it passes.
+7. **What the ledger holds.** For the two judgments' appraisals, the reading
+   and one line per chain the goldens came from: fourteen blessings for
+   `ModelWellFormed` (its own chain first), two for `GenCodeAnchored`.
+8. **Cleanup.** The edit to `Regulate.sysml` is withdrawn from the working
+   tree. Codegen leaves about 25 tracked files of the models repository
+   rewritten, as a real promote does.
 
-## What this run shows about cvm-ledger's place in the workflow
+## What the run shows
 
-- The administrator's acts are `provision` (stage 1) and the promote's
-  `measure`, read the slot, `bless` (stage 2). The developer's and CI's act is
-  `attest`, whose exit code is the gate. Every act leaves a signed bundle keyed
-  by its nonce, and every verdict is attributed to a target id from the §3
-  table.
-- "HAMR ran over these bytes under this tool" is one bundle: the model bytes,
-  the tool digests, HAMR's exit and output, and the generated files' digests
-  are slots of the same signed package, which is the measured
-  `generated-from` relation of §2.3.
-- The provenance block ties each bundle to the CVM binary, the configuration
-  documents and the ASP binaries that produced it, so a bundle says under what
-  it was made as well as what it found.
+- One judgment reads goldens from many chains, each named by the ontology,
+  and the appraisal record lists them. No judgment protocol holds a sanction
+  of its own, so a re-blessed model file needs no second act.
+- A verdict separates what the tool found (`result`), whether it was found
+  over sanctioned bytes (`anchored`), and whether the protocol and the
+  binaries that looked were the blessed ones (`protocol`, `stack`). A
+  developer acts on the first two; `--strict` demands all four.
+- A codegen run is checked against the sanctioned inputs before it becomes
+  the reference for generated code, and its record says which blessings
+  those were.
 
 ## What it does not do yet
 
-- **Goldens from several chains.** `gencode` is judged against its own pinned
-  head, whose slots happen to equal the `codegen` head's outputs because it was
-  provisioned right after the promote; the mapping document wants them read
-  from the `codegen` head itself. `tipe` likewise takes its model goldens from
-  its own head rather than the `model_<File>` heads. `appraise --against`
-  refuses a bundle of another protocol, and the `input:*` goldens would have to
-  come from the protocol's own head while target goldens come from the sanction
-  heads. That is §5.1 item 1, the one cvm-ledger change the workflow needs, and
-  it is also what would let the `codegen` bundle be appraised against the stage 1
-  heads to read "generated from model blessing X under tool blessing Y".
-- **Regions.** `CodegenConfig` and `CompContracts(c)` are derived keys a
-  consumer cuts from the archived model bytes; no consumer exists yet. The
-  bytes are in the `SysModel/<File>.sysml` slots of every bundle that measures
-  them (`slot.py <bid> SysModel/Isolette.sysml`).
-- The AADL front end, the per-component `verify(c)`/`test(c)`/`build(c)`
-  protocols, the manifest protocol of §2.6, and keys other than the stack's
-  demo key.
+- **The compiler and the conformance checker.** `make_protocols.py` is
+  hand-written, and nothing checks the directories against `judgments.yaml`.
+- **Offline judgments.** `CodegenInSync`, `ModelSanctioned` and `Complete`
+  are declared and not computed.
+- **Preconditions in `bless`.** The driver, not the tool, reads the promote's
+  appraisal before blessing. `workflow.yaml` is not consulted.
+- **Re-measurement after a command.** The design measures the inputs again
+  after the tool has run; these protocols measure them once.
+- **Parties.** Administrator, developer and protocol author are notes on
+  blessings signed with the stack's one demo key.
+- **Views and developer-owned code.** `CodegenConfig`, `CompContracts/{c}`,
+  `CompImpls/{c}` and the rest are declared and not measured.

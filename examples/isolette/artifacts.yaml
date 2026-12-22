@@ -17,7 +17,7 @@ roots:
 parties:
   administrator: {}            # blesses specifications, tools, promotes and this file
   developer: {}                # blesses what HAMR leaves to people
-  protocol-author: {}          # blesses a measurement of each judge/<judgment> protocol, which authorizes it as evidence
+  protocol-author: {}          # blesses a measurement of each judge/<judgment> protocol, which vouches for it as evidence
 
 # Component instances, for the kinds that exist once per thread. `{c}` in an
 # id or a path is the instance name; `{C}` is its SysML part path.

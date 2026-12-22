@@ -145,7 +145,7 @@ class BlobRef(BaseModel):
     locations: List[Location] = []
 
 
-BLOB_EXT = {"gzip+json": ".json.gz", "json": ".json"}
+BLOB_EXT = {"gzip+json": ".json.gz", "json": ".json", "yaml": ".yaml"}
 
 
 class BlobStore:
@@ -203,6 +203,11 @@ class BlobStore:
         except ValueError:
             return None
 
+    def ontology_text(self, rec: "BundleRecord") -> Optional[str]:
+        """The artifacts.yaml a bundle was measured under, or None."""
+        data = self.get(rec.ontology) if rec.ontology is not None else None
+        return data.decode() if data is not None else None
+
     def prov_view(self, rec: "BundleRecord") -> Optional["ProvView"]:
         payload = self.package(rec)
         session = self.request_input(rec, "session")
@@ -227,12 +232,21 @@ class FailingComponent(BaseModel):
     targ_id: Optional[str] = None
     appr_asp: str = ""
     reason: str = ""
+    cls: str = ""  # under an ontology: integrity | result | anchoring | protocol | stack
 
 
 class Verdict(BaseModel):
-    """An appraisal bundle's reading."""
+    """An appraisal bundle's reading. `passed`: every component held. Under
+    an ontology the classes are read apart (appraise.py): `result`, the
+    commands' own verdicts; `anchored`, every target matched the head of its
+    chain; `protocol` and `stack`, the run's documents and its binaries
+    against the head of the protocol's own chain."""
 
     passed: bool
+    result: Optional[Literal["clean", "failed", "none"]] = None
+    anchored: Optional[bool] = None
+    protocol: Optional[Literal["blessed", "unblessed", "changed"]] = None
+    stack: Optional[Literal["blessed", "unblessed", "changed"]] = None
     components_total: int = 0
     failing: List[FailingComponent] = []
     components_blob: Optional[BlobRef] = None
@@ -259,16 +273,21 @@ class GoldenProvenance(BaseModel):
     `blessing/` or `bundle/` key whose slots (and, for the `input:*` slots,
     whose archived documents' digests) were injected for `targets`, or
     `request`: the verified tool's digest of a document of the judged
-    bundle's own archived request (design.md §15)."""
+    bundle's own archived request (design.md §15). Under an ontology there
+    is one entry per chain: `missing` lists the targets of a chain with no
+    head (they cannot match), `live` the results no golden judges, and
+    `recorded` what a promote wrote, measured under the signature and judged
+    against nothing."""
 
-    source: Literal["bundle", "blessing", "request"]
+    source: Literal["bundle", "blessing", "request", "missing", "live", "recorded"]
     ref: Optional[str] = None
+    chain: Optional[str] = None
     targets: List[str] = []
     asp: Optional[str] = None
 
     @model_validator(mode="after")
     def _ref_rule(self) -> "GoldenProvenance":
-        if self.source != "request" and not self.ref:
+        if self.source in ("bundle", "blessing") and not self.ref:
             raise ValueError(f"golden_provenance source '{self.source}' needs a ref")
         return self
 
@@ -290,6 +309,7 @@ class BundleRecord(LedgerRecord):
     verdict: Optional[Verdict] = None  # appraisal only
     golden_provenance: Optional[List[GoldenProvenance]] = None  # appraisal only
     request: Optional[RequestFiles] = None
+    ontology: Optional[BlobRef] = None  # the artifacts.yaml the measurement ran under; an appraisal carries its judged bundle's
 
     @model_validator(mode="after")
     def _role_invariants(self) -> "BundleRecord":

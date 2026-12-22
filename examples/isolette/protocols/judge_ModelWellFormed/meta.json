@@ -1,0 +1,5 @@
+{
+  "id": "judge/ModelWellFormed",
+  "ontology": "../../artifacts.yaml",
+  "description": "Judgment: the model and libraries type-check under the blessed HAMR; the type checker's exit code is the result."
+}

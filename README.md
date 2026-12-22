@@ -19,13 +19,29 @@ cvm-ledger measure   <protocol-dir> [--no-publish [-o <bundle-dir>]]
 cvm-ledger publish   <bundle-dir>
 cvm-ledger bless     <bid> [--note ...] [--supersedes <bid>...]
 cvm-ledger provision <protocol-dir> [--note ...]
-cvm-ledger appraise  <bid> [--against <bid>|blessing/<bid>] [--no-publish [-o <bundle-dir>]]
-cvm-ledger attest    <protocol-dir> [--against ...]
+cvm-ledger appraise  <bid> [--against [<chain>=]<bid>|blessing/<bid>]... [--strict] [--no-publish [-o <bundle-dir>]]
+cvm-ledger attest    <protocol-dir> [--against ...]... [--strict]
 cvm-ledger show      <bid>
 cvm-ledger push      <ledger> [--no-backup]
 cvm-ledger pull      <ledger> [--protocol <id>...] [--no-backup]
 cvm-ledger backup
 ```
+
+**Appraisal under an ontology.** A protocol directory whose `meta.json`
+names an `artifacts.yaml` (docs/artifact_ontology.md) is measured under it,
+and the measurement archives it. Its appraisal then reads each target's
+golden from the head of the chain the ontology names for that artifact,
+`bless/<artifact>` or `promote/<tool>.<command>`, and the run's own
+configuration from the head of the protocol's own chain. Components fall
+into classes, and the record reads them apart: `result` (the tool's own
+verdict), `anchored` (every target matched its head), `protocol` and `stack`
+(the run's documents and its binaries: `blessed`, `unblessed` or `changed`
+against that head). A run is *accepted* when its integrity, results and
+anchoring held, and *passed* when every class did; the exit code follows
+the first, or the second with `--strict`. What a promote itself writes is
+measured under a recording id and judged against nothing.
+Without an ontology, one reference supplies everything, as before.
+`examples/isolette` runs this end to end.
 
 A ledger is named by a locator: a directory (file backend), `immudb://user@host:port/db`,
 or `git:<clone path>` (a file ledger kept in a git clone; `push` commits and

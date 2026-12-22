@@ -1,0 +1,5 @@
+{
+  "id": "judge/GenCodeAnchored",
+  "ontology": "../../artifacts.yaml",
+  "description": "Judgment: the generated code on disk is what the last promote produced."
+}
