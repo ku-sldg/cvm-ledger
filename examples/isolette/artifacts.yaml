@@ -14,8 +14,9 @@ roots:
   sysml_libs: $SYSML_LIBS      # the SysML v2 / AADL library checkout
 
 parties:
-  administrator: {}            # blesses specifications, tools and promotes
+  administrator: {}            # blesses specifications, tools, promotes and this file
   developer: {}                # blesses what HAMR leaves to people
+  protocol-author: {}          # blesses protocols: bless/Protocol/<id> authorizes a protocol as evidence
 
 # Component instances, for the kinds that exist once per thread. `{c}` in an
 # id or a path is the instance name; `{C}` is its SysML part path.

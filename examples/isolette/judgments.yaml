@@ -42,3 +42,15 @@ judgments:
         right: {heads: [bless/SysModel/*, bless/SysLib/hamr-aadl, bless/Tool/hamr], slots: [SysModel, SysLib, Tool/hamr]}
     assumptions:
       - the stored packages are the signed packages (the ledger's own integrity)
+
+  ModelSanctioned:
+    claim: the current model and library heads are administrator-signed, and the latest authorized ModelWellFormed appraisal is anchored to exactly them
+    evidence:
+      requires: [bless/SysModel/*, bless/SysLib/hamr-aadl, judge/ModelWellFormed]
+      compare:                                          # offline: ledger records, no CVM run, no protocol
+        heads:     {chains: [bless/SysModel/*, bless/SysLib/hamr-aadl], signed-by: administrator}
+        appraisal: {judgment: ModelWellFormed, latest: true, passed: true, authorized: true}
+        anchored-to: heads                              # the appraisal's golden_provenance names exactly those heads
+    assumptions:
+      - the administrator's key in artifacts.yaml is the administrator's
+      - the stored records are the signed records (the ledger's own integrity)

@@ -1,0 +1,67 @@
+# Workflow of the isolette project: the acts of the HAMR process, who
+# performs each, and which judgments must hold first. The actor's own tool
+# checks the preconditions at the moment of acting; the ledger records what
+# was done and on what evidence, and is read afterwards to audit it.
+# DRAFT for iteration.
+
+schema: workflow/v0
+project: isolette
+artifacts: artifacts.yaml
+judgments: judgments.yaml
+
+# A requirement names a judgment and how strictly it is read:
+#   anchored    every target matched its chain head, and that head was blessed by
+#               the party artifacts.yaml names for it (default true)
+#   authorized  the protocol that produced the evidence is blessed (default true)
+# `requires` must hold or the act is refused by the actor's tool;
+# `advised` is worth running and nothing refuses without it.
+
+acts:
+
+  edit-model:
+    by: developer
+    does: change files under sysml/
+    advised:
+      - {judgment: ModelWellFormed, anchored: false}      # type-checks; sanction of the model not expected yet
+
+  bless-model:
+    by: administrator
+    does: re-bless bless/SysModel/<file> after review
+    requires:
+      - {judgment: ModelWellFormed, anchored: false}      # must type-check before it is sanctioned
+
+  promote-codegen:
+    by: administrator
+    does: measure promote/hamr.codegen, then bless it if hamr.codegen.result is clean
+    requires:
+      - {judgment: ModelWellFormed}                        # anchored and authorized
+      - {judgment: ModelSanctioned}                        # the heads it was anchored to are the current, administrator-signed ones
+
+  implement-component:
+    by: developer
+    does: edit CompImpls/<c> and CompTests/<c>
+    advised:
+      - {judgment: GenCodeAnchored}                        # the generated parts are untouched
+
+  bless-component:
+    by: developer
+    does: bless bless/CompImpls/<c> and bless/CompTests/<c> when a component is ready
+    requires:
+      - {judgment: GenCodeAnchored}
+
+  build:
+    by: ci
+    does: build the microkit system from hamr/microkit
+    requires:
+      - {judgment: GenCodeAnchored}
+      - {judgment: CodegenInSync}
+
+  bless-protocol:
+    by: protocol-author
+    does: bless bless/Protocol/<id> after reading the compiled term
+    requires: []                                           # the conformance check runs inside bless
+
+  bless-ontology:
+    by: administrator
+    does: bless bless/Ontology after artifacts.yaml or judgments.yaml change
+    requires: []
