@@ -81,7 +81,7 @@ judgments:
         - head-signed-by-declared-party                 # each head's signer is the artifact's `by`
         - judgment-holds                                # every judgment in judgments.yaml: latest appraisal passed, anchored, authorized; offline ones evaluated in place
         - evidence-current                              # each appraisal's golden_provenance names exactly the current heads, all from one snapshot
-        - protocol-authorized                           # every appraisal's protocol has a bless/Protocol/<id> head
+        - protocol-authorized                           # every appraisal's configuration components passed against its protocol's own head
         - primitive-anchored                            # the prov self and asp:* slots of every bundle relied on match the Primitive/* heads of attestation-stack.yaml
       records: {obligations: all, premises: all}        # the record lists every obligation, met or open, with reasons and bids, and every undischarged premise
     premises:

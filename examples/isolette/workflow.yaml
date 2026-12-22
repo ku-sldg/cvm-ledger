@@ -12,7 +12,8 @@ judgments: judgments.yaml
 # A requirement names a judgment and how strictly it is read:
 #   anchored    every target matched its chain head, and that head was blessed by
 #               the party artifacts.yaml names for it (default true)
-#   authorized  the protocol that produced the evidence is blessed (default true)
+#   authorized  the configuration components passed against the protocol's own
+#               blessed head (default true)
 # `requires` must hold or the act is refused by the actor's tool;
 # `advised` is worth running and nothing refuses without it.
 
@@ -58,7 +59,7 @@ acts:
 
   bless-protocol:
     by: protocol-author
-    does: bless bless/Protocol/<id> after reading the compiled term
+    does: bless a measurement of judge/<judgment> after reading its term
     requires: []                                           # the conformance check runs inside bless
 
   bless-ontology:

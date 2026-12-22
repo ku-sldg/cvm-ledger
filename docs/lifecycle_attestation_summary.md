@@ -64,11 +64,12 @@ was blessed). Isolette: `promote-codegen` by the administrator requires
   argument values (`filepath`, `root`, `exe_args`) all derive from the
   artifact declarations and the host's root bindings; the judgment holds only
   names.
-- A protocol is an artifact `Protocol/<id>`; blessing it under the
-  protocol-author's key authorizes it. Appraisals record whether their
-  configuration came from such a blessing (`authorized: true`) or from the
-  directory on disk. Development is never stalled; policy decides where
-  authorization is demanded.
+- A protocol is authorized by blessing a measurement of it, which archives the
+  exact term that ran. An appraisal's components fall in three classes,
+  result, anchoring and configuration, all judged by the CVM; the record
+  derives `anchored` and `authorized` from them. A run of an unblessed or
+  changed protocol fails only its configuration components, so development is
+  never stalled and policy decides where authorization is demanded.
 - `workflow.yaml` reads verdicts and never defines them; `judgments.yaml`
   defines claims and never says when they matter; `artifacts.yaml` knows
   neither.
@@ -83,8 +84,9 @@ binding content classes to ASPs. Blessed as `bless/Stack`.
 
 Six forms, nothing else is blessed: `bless/<artifact>` (a party's
 sanction), `promote/<tool>.<command>` (a tool run with its inputs and
-outputs under one signature, blessed when clean), `bless/Protocol/<id>`
-(authorization of a protocol), `bless/Ontology` (the project's declaration
+outputs under one signature, blessed when clean), `judge/<judgment>`
+(a judgment protocol, blessed by its author; supplies configuration goldens
+only), `bless/Ontology` (the project's declaration
 files), `bless/Stack` (the attestation stack's), `bless/Certificate` (a
 passing `Complete` record, by `certify`). The ledger is a store; parties and their tools act, and the
 records they leave are what an auditor reads.
@@ -94,7 +96,7 @@ records they leave are what an auditor reads.
 1. **Set up.** The administrator blesses the ontology, then provisions a
    `bless/` chain for every blessed artifact: eleven model files, the
    libraries, the jar. The protocol author compiles the judgment protocols
-   and blesses each `Protocol/judge.*` after reading its term. The ledger now
+   and blesses a measurement of each `judge/*` protocol after reading its term. The ledger now
    holds the sanctioned state and the authorized protocols.
 2. **A model edit.** A developer changes `Regulate.sysml` and runs
    `attest judge/ModelWellFormed`. The tipe result passes; the
