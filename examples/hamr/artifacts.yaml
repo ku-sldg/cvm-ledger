@@ -50,8 +50,8 @@ kinds:
   CodegenConfig:
     {per: project, view-of: SysModel, region: hamr-directive-comment}
   CompContracts:
-    {per: component, view-of: SysModel, region: gumbo-block, anchor: "{classifier}",
-     derived-from: components the codegen report gives a gumboReport}
+    {per: component, view-of: SysModel, region: gumbo-block,
+     derived-from: "components the codegen report gives a gumboReport; `of` is the model file that holds the part definition"}
 
   # what HAMR generates
   CodegenReport:

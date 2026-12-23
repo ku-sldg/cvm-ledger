@@ -35,6 +35,25 @@ def _summarizer() -> VerifiedSummarizer:
     return VerifiedSummarizer(CvmConfig().evidence_tools)
 
 
+def readable(reason: str) -> str:
+    """A region companion refuses with a JSON object naming regions and clauses; say it in a line."""
+    try:
+        d = json.loads(reason)
+        mismatch = d["mismatch"]
+    except (ValueError, TypeError, KeyError):
+        return reason
+    if mismatch == "no-reference-region":
+        return "the reference holds no such region"
+    parts = []
+    for r in d.get("regions", []):
+        if r["status"] != "differs":
+            parts.append(f"{r['region']}: {r['status']}")
+            continue
+        what = [f"{c} {how}" for c, how in r["clauses"].items()] + (["outside any clause"] if r["outside_clause"] else [])
+        parts.append(f"{r['region']}: {', '.join(what)}")
+    return "regions differ from the reference — " + "; ".join(parts)
+
+
 def print_verdict(components: List[Component], classes: Optional[List[str]] = None, provenance: Optional[list] = None,
                   strict: bool = False, on: tuple = ACCEPTED_ON, conf: Optional[Conformance] = None) -> int:
     """The reading and every failing component. Under a specification a run
@@ -64,7 +83,7 @@ def print_verdict(components: List[Component], classes: Optional[List[str]] = No
     lines: dict = {}  # a repeated slot (asp:<id> once per dispatch) is one line
     for c, k in failing:
         if strict or k in on:
-            reason = c.reason or ("recorded, not judged" if c.passed else "failed")
+            reason = readable(c.reason) or ("recorded, not judged" if c.passed else "failed")
             line = f"  [{k}] {c.targ_id or c.target_asp}: {c.appr_asp}: {reason}"
             lines[line] = lines.get(line, 0) + 1
     for line, times in lines.items():

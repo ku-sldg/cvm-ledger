@@ -45,6 +45,7 @@ class Kind(BaseModel):
     by: Optional[str] = None
     at: Any = None
     view_of: Optional[str] = None
+    region: Optional[str] = None  # a view: the rule that cuts it from its parent
 
     @property
     def view(self) -> bool:
@@ -105,6 +106,8 @@ class Specification:
         self.measure: Dict[str, Dict[str, str]] = proto.get("measure") or {}
         self.always_pass: str = proto.get("always-pass") or ""
         self.run: Dict[str, Dict[str, str]] = proto.get("run") or {}
+        # region rule -> {read-as, binary, companion, args}; one whose companion is not built yet is left out
+        self.regions: Dict[str, dict] = {n: r for n, r in (proto.get("regions") or {}).items() if "to build" not in str(r.get("status", ""))}
         self.terms: Dict[str, List[str]] = proto.get("terms") or {}
         self.judgments: Dict[str, Judgment] = {}
         for name, j in (judg.get("judgments") or {}).items():
@@ -151,7 +154,7 @@ class Specification:
     def _kind(self, name: str, k: dict) -> None:
         view = "view-of" in k
         kind = Kind(name=name, per=k.get("per", "name"), content=None if view else k.get("content"), established=k.get("established"),
-                    by=k.get("by"), at=k.get("at"), view_of=k.get("view-of"))
+                    by=k.get("by"), at=k.get("at"), view_of=k.get("view-of"), region=k.get("region"))
         if not view:
             if kind.content not in CONTENT:
                 raise SpecError(f"kind {name}: content is {kind.content!r}, not one of {', '.join(CONTENT)}")
@@ -165,6 +168,8 @@ class Specification:
         for k in self.kinds.values():
             if k.view and k.view_of not in self.kinds:
                 raise SpecError(f"kind {k.name}: a view of {k.view_of}, which is not a kind")
+            if k.view and k.region in self.regions and self.kinds[k.view_of].content != "bytes":
+                raise SpecError(f"kind {k.name}: a region is cut from bytes, and {k.view_of} is measured as {self.kinds[k.view_of].content}")
             if k.established == "blessed" and self.parties and k.name != "Primitive" and k.by not in self.parties:
                 raise SpecError(f"kind {k.name}: blessed by {k.by}, which is not a declared party")
             if k.established == "generated" and k.by not in self.commands:
@@ -223,24 +228,44 @@ class Specification:
     def is_result(self, target: str) -> bool:
         return target.endswith(RESULT_SUFFIX) and self.command(target[: -len(RESULT_SUFFIX)]) is not None
 
+    def measurable(self, kind: Kind) -> bool:
+        """Whether something measures `kind`: always, unless it is a view whose region companion is not built."""
+        return not kind.view or kind.region in self.regions
+
     def knows(self, target: str) -> bool:
         if self.is_result(target):
             return True
         try:
-            return not self.parse(target)[0].view
+            return self.measurable(self.parse(target)[0])
         except SpecError:
             return False
 
     # ── how a target is judged ───────────────────────────────────────────────
 
     def chain_of(self, target: str) -> Optional[str]:
-        """The chain whose reference holds `target`'s golden; None for a recorded artifact."""
+        """The chain whose reference holds `target`'s golden; None for a recorded
+        artifact. A generated view's is its own slot in the promote that writes
+        it; any other view's reference is its parent's, and `view_reference`
+        says which parent."""
         kind, _inst = self.parse(target)
-        if kind.view:
-            raise SpecError(f"{target} is a view: judging one needs a region-aware companion, which is not built")
+        if kind.view and not self.measurable(kind):
+            raise SpecError(f"{target} is a view whose region ({kind.region}) no companion judges yet")
+        if kind.view and kind.established != "generated":
+            raise SpecError(f"{target} is a view of a {kind.view_of}: its reference is that artifact's")
         if kind.established == "recorded":
             return None
         return f"bless/{target}" if kind.established == "blessed" else f"promote/{kind.by}"
+
+    def view_reference(self, target: str, view_of: Optional[str]) -> Tuple[Optional[str], str]:
+        """(chain, slot) holding the golden of a measured target: the bytes a
+        region companion cuts its reference from. `view_of` is the parent the
+        measurement names in its arguments."""
+        kind, _inst = self.parse(target)
+        if not kind.view or kind.established == "generated":
+            return self.chain_of(target), target
+        if not view_of or self.parse(view_of)[0].name != kind.view_of:
+            raise SpecError(f"{target} is a view of a {kind.view_of}, and its measurement names {view_of!r} as the file it was cut from")
+        return self.chain_of(view_of), view_of
 
     def recorded_in(self, chain: str, target: str) -> bool:
         """Whether a protocol of `chain` measures `target` under a recording id:
@@ -272,6 +297,9 @@ class Specification:
         for m in self.measure.values():
             if m.get("recording") == asp_id:
                 return m["asp"]
+        for r in self.regions.values():
+            if r.get("read-as") == asp_id:
+                return r["binary"]
         return asp_id
 
     def stack_target(self, slot: str) -> Optional[str]:
@@ -303,6 +331,15 @@ class Instance:
             return [""]
         return [str(x) for x in (v if isinstance(v, list) else v.keys())]
 
+    def entry(self, kind: Kind, name: str) -> dict:
+        v = self._instances.get(kind.name)
+        e = v.get(name) if isinstance(v, dict) else None
+        return e if isinstance(e, dict) else {}
+
+    def parent_name(self, kind: Kind, name: str) -> str:
+        """The instance of its parent kind a view is cut from: `of` in its entry, else the same name."""
+        return str(self.entry(kind, name).get("of", name))
+
     def files(self, kind: Kind, name: str) -> List[str]:
         v = (self._instances.get(kind.name) or {}).get(name)
         files = v.get("files") if isinstance(v, dict) else v
@@ -321,4 +358,5 @@ class Instance:
             out.update({k: str(v) for k, v in self.components[name].items()})
         else:
             out["name"] = name
+        out.update({k: str(v) for k, v in self.entry(kind, name).items() if isinstance(v, (str, int))})
         return out

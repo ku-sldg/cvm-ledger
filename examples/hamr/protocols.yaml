@@ -4,8 +4,8 @@
 # artifacts.yaml, is what is blessed per release. A concretizing tool fills
 # the arguments from a project's instance file; a conformance tool checks
 # every concrete protocol against these templates (docs §6).
-# Read by cvm_ledger/spec.py: `measure`, `always-pass`, `run` and `terms`.
-# Entries marked `to build` name ASPs that do not exist.
+# Read by cvm_ledger/spec.py: `measure`, `always-pass`, `regions`, `run` and
+# `terms`. A region marked `to build` has no companion yet.
 
 schema: protocol-templates/v0
 release: hamr 4.20260720
@@ -20,21 +20,20 @@ measure:
   digest-map:  {asp: hashfile_many, companion: hashfile_many_appr, recording: record_hashfile_many}
 always-pass:   magic_appr
 
-# How a view is judged. Its parent file is read whole as bytes; the companion
-# cuts the region from the evidence and from the parent's reference with the
-# same code in the same run, and compares only that.
+# How a view is judged. Its parent file is read whole as bytes, under an id
+# of its own mapped to the same binary; the companion cuts the region from
+# the evidence and from the parent's reference with the same code in the
+# same run, and compares only that. A refusal is a JSON object naming the
+# regions and clauses that differ. `args` are what locates the region, filled
+# from the view's entry in the instance file.
 regions:
-  hamr-markers:
-    {read-as: read_woven, binary: readfile, companion: marker_regions_appr, status: to build,
-     cuts: "the text between each `// BEGIN MARKER <name>` and `// END MARKER <name>`",
-     within: "clauses, at the comment that names each (`// assume <id>`, `// case <id>`, `// guarantee <id>`)",
-     refusal: "structured: the regions and clauses that differ; a difference outside any clause is flagged"}
-  gumbo-block:
-    {read-as: read_contract, binary: readfile, companion: gumbo_region_appr, status: to build,
-     cuts: "the `language \"GUMBO\" /*{ … }*/` block of the part definition named by the anchor, found by content",
-     within: "clauses, at their declarations", refusal: as hamr-markers}
-  hamr-directive-comment:
-    {status: to build, cuts: "the `//@ HAMR:` lines at the head of the file"}
+  hamr-markers:           # the text between each `// BEGIN MARKER <name>` and `// END MARKER <name>`;
+    {read-as: read_woven, binary: readfile, companion: marker_regions_appr}       # clauses at `// assume|guarantee|case <id>`
+  gumbo-block:            # the `language "GUMBO" /*{ … }*/` block of one part definition, found by content;
+    {read-as: read_contract, binary: readfile, companion: gumbo_region_appr,      # clauses at their declarations
+     args: {part_def: "{part_def}"}}
+  hamr-directive-comment: # the `//@ HAMR:` lines at the head of the file
+    {status: to build}
 
 # How a command is run and its result judged.
 run:

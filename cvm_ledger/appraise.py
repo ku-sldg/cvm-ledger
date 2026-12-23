@@ -72,15 +72,7 @@ from .runs import (
 )
 from .summarizer import Component, Summarizer, SummaryError, component_id, overall
 
-MISSING_GOLDEN_B64 = base64.b64encode(bytes(32)).decode()  # a target the reference lacks: cannot match
-# the same, for a companion that must be able to decode its golden: no measured file set is empty
-MISSING_GOLDEN_BY_APPR = {"hashfile_many_appr": base64.b64encode(b"{}").decode()}
-
-
-def missing_golden(asp_id: str, comps: Optional[Dict[str, str]]) -> str:
-    """A golden that cannot match, in the form `asp_id`'s companion reads; a
-    companion that could not decode it would fail the run, not the component."""
-    return MISSING_GOLDEN_BY_APPR.get((comps or {}).get(asp_id, ""), MISSING_GOLDEN_B64)
+MISSING_GOLDEN_B64 = base64.b64encode(bytes(32)).decode()  # a target with no reference: no companion matches it
 UNJUDGED_BY_GOLDEN = SIG_ASPS  # sig_appr takes no golden; nonces are judged through Nonce_Args
 
 
@@ -103,11 +95,11 @@ def appraisal_session(session: dict, judged_key: bytes, own: bytes) -> dict:
     return canonical_order(s)
 
 
-def appraisal_evidence(own: bytes, judged_payload: list, goldens: Dict[str, str], comps: Optional[Dict[str, str]] = None) -> list:
-    """`split (nonce_evt 2) <judged with goldens>`, the nonce in slot 0; `comps` is the session's ASP_Comps."""
+def appraisal_evidence(own: bytes, judged_payload: list, goldens: Dict[str, str]) -> list:
+    """`split (nonce_evt 2) <judged with goldens>`, the nonce in slot 0."""
     raw = [base64.b64encode(own).decode(), *judged_payload[0]["RawEv"]]
     et = {"EvidenceT_CONSTRUCTOR": "split_evt",
-          "EvidenceT_BODY": [nonce_evt(APPRAISAL_NONCE_ID), inject_goldens(judged_payload[1], goldens, comps)]}
+          "EvidenceT_BODY": [nonce_evt(APPRAISAL_NONCE_ID), inject_goldens(judged_payload[1], goldens)]}
     return [{"RawEv": raw}, et]
 
 
@@ -272,6 +264,7 @@ def resolve_goldens(ledger: Ledger, rec: BundleRecord, payload: list, summarizer
 
     # the run's own documents: these goldens tie the archive to the run, and judge nothing about the protocol
     goldens: Dict[str, str] = dict(input_goldens(ledger, rec, rec, summarizer))
+    measured = measured_args(payload[1])
     used: Dict[str, List[str]] = {}
     missing: Dict[Optional[str], List[str]] = {}
     live: List[str] = []
@@ -289,9 +282,9 @@ def resolve_goldens(ledger: Ledger, rec: BundleRecord, payload: list, summarizer
         elif spec.recorded_in(own, k):
             recorded.append(k)
             continue
-        else:
-            chain = spec.chain_of(k)
-            value = consult(chain).get(k)
+        else:  # a view's golden is the file it is cut from: the companion cuts both
+            chain, slot = spec.view_reference(k, (measured.get(k) or {}).get("view_of"))
+            value = consult(chain).get(slot)
         if value is None:
             missing.setdefault(chain, []).append(k)
         else:
@@ -342,6 +335,28 @@ def injected_goldens(et: Any) -> Dict[str, str]:
     return out
 
 
+def measured_args(et: Any) -> Dict[str, dict]:
+    """{target: its measurement's ASP args} of the events of `et`."""
+    out: Dict[str, dict] = {}
+
+    def walk(n: Any) -> None:
+        if not isinstance(n, dict):
+            return
+        c, b = n.get("EvidenceT_CONSTRUCTOR"), n.get("EvidenceT_BODY")
+        if c == "asp_evt":
+            args = b[1].get("ASP_ARGS") or {}
+            if args.get("asp_targid"):
+                out.setdefault(args["asp_targid"], args)
+            walk(b[2])
+        elif c == "split_evt":
+            walk(b[0]); walk(b[1])
+        elif c in ("left_evt", "right_evt"):
+            walk(b if isinstance(b, dict) else b[0])
+
+    walk(et)
+    return out
+
+
 def check_input_goldens(evidence: list, ledger: Ledger, ref: Optional[BundleRecord], judged: BundleRecord, summarizer: Summarizer) -> None:
     """An archived appraisal request must carry the `input:*` goldens the
     reference's and judged bundle's documents give; with no reference, ones
@@ -354,11 +369,10 @@ def check_input_goldens(evidence: list, ledger: Ledger, ref: Optional[BundleReco
             raise LedgerError(f"the appraisal request's {key} golden is not the digest of the archived document")
 
 
-def inject_goldens(et: Any, goldens: Dict[str, str], comps: Optional[Dict[str, str]] = None) -> Any:
+def inject_goldens(et: Any, goldens: Dict[str, str]) -> Any:
     """`golden_b64` into every judged event's args of the evidence type. A
-    target no reference supplies gets a value that cannot match, in the form
-    its companion (`comps`, the session's ASP_Comps) reads: a new file, a new
-    binary, an unknown input, a chain with no head, fails closed. Nonce
+    target no reference supplies gets a value that cannot match: a new file, a
+    new binary, an unknown input, a chain with no head, fails closed. Nonce
     slots carry no args: their goldens travel in the session's `Nonce_Args`."""
     et = copy.deepcopy(et)
 
@@ -373,7 +387,7 @@ def inject_goldens(et: Any, goldens: Dict[str, str], comps: Optional[Dict[str, s
                 args = dict(params.get("ASP_ARGS") or {})
                 key = component_id(asp_id, args)
                 if key is not None:
-                    args["golden_b64"] = goldens.get(key) or missing_golden(asp_id, comps)
+                    args["golden_b64"] = goldens.get(key, MISSING_GOLDEN_B64)
                     params["ASP_ARGS"] = args
             walk(b[2])
         elif c == "split_evt":
@@ -553,7 +567,7 @@ def run_appraisal(client: CvmClient, ledger: Ledger, bid: str, summarizer: Summa
     plc = session.get("Session_Plc", "P0")
     own = runs.draw_nonce()
     request = {"TYPE": "REQUEST", "ACTION": "RUN", "REQ_PLC": plc, "TO_PLC": plc, "TERM": appraisal_term(),
-               "EVIDENCE": appraisal_evidence(own, payload, goldens, (session.get("Session_Context") or {}).get("ASP_Comps")),
+               "EVIDENCE": appraisal_evidence(own, payload, goldens),
                "ATTESTATION_SESSION": appraisal_session(session, bytes.fromhex(bid), own)}
     response = client.run(manifest, request)
     bundle = Bundle.of_run(rec.protocol_id, manifest, request, response, role="appraisal", judged=bid, against=provenance)

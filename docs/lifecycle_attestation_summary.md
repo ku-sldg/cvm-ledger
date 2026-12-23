@@ -101,10 +101,12 @@ read; the derive tool; the concretizer; the conformance tool, whose result
 is the verdict's `protocol`; appraisal with expected values from several
 chains, the stack against its own blessed chains, and recorded kinds; a
 promote that advances on a clean exit and a conforming run, ungated by
-blessings; the offline in-sync comparison.
+blessings; the offline in-sync comparison; views as judgment targets, with
+two region-aware companions in asp-libs, so that the alignment judgment of a
+component is about its contract and its woven code and names the clause
+that differs.
 
-Does not exist: region-aware companions, so no view is measured yet and the
-alignment and verification families have no protocol; the derive tool
-running inside the CVM; offline judgments including `Complete`; the audit
+Does not exist: the verification family's protocol (no Verus run here); the
+derive tool running inside the CVM; offline judgments including `Complete`; the audit
 command; per-party keys. The order of work is
 in [doc18_reply_notes.md](doc18_reply_notes.md).

@@ -54,6 +54,15 @@ def derive(project: Path, parameters: dict, libraries: list, layout_only: bool =
                       "classifier": v["modelImplementation"]["id"], "rust": v["rustReport"]["type"] == "Some",
                       "contract": v["gumboReport"]["type"] == "Some", "_path": tuple(path)})
     comps.sort(key=lambda c: c["id-path"])
+    model = {f.name: f.read_text() for f in sorted((project / "sysml").glob("*.sysml"))}
+
+    def defined_in(part_def: str) -> str:
+        """The model file that holds `part def <part_def>`: the file a contract is cut from."""
+        found = [name for name, text in model.items() if re.search(rf"^\s*part def {re.escape(part_def)}\b", text, re.M)]
+        if len(found) != 1:
+            sys.exit(f"derive_instance: part definition {part_def} is in {len(found)} model files, expected one")
+        return found[0]
+
     if len({c["c"] for c in comps}) != len(comps):
         sys.exit("derive_instance: two components share a name; the instance file needs unique component ids")
     covered = set()
@@ -71,9 +80,11 @@ def derive(project: Path, parameters: dict, libraries: list, layout_only: bool =
         if c["contract"]:
             a = att.get(c["_path"])
             clauses = [f"{r['kind'].lower()}:{r['id']}" for r in a["reports"]] if a else []
-            files = sorted({Path(s["pos"]["uri"]).name for r in (a["reports"] if a else []) for s in r["slices"]
-                            if s["kind"] == "Model" and s["pos"]["uri"].endswith(".sysml")})
-            contracts[c["c"]] = {"files": files, "clauses": clauses}
+            part_def = c["classifier"].split("::")[-1]
+            of = defined_in(part_def)
+            uses = sorted({Path(s["pos"]["uri"]).name for r in (a["reports"] if a else []) for s in r["slices"]
+                           if s["kind"] == "Model" and s["pos"]["uri"].endswith(".sysml")} - {of})
+            contracts[c["c"]] = {"of": of, "part_def": part_def, "uses": uses, "clauses": clauses}
         if c["rust"] and owned(c, ["crates/{crate}/src/component/{crate}_app.rs"]):
             app = project / MICROKIT / f"crates/{c['crate']}/src/component/{c['crate']}_app.rs"
             rust[c["c"]] = {"regions": re.findall(r"// BEGIN MARKER (.+)", app.read_text()) if app.is_file() else []}
@@ -87,7 +98,9 @@ def derive(project: Path, parameters: dict, libraries: list, layout_only: bool =
     data = [p for p in generated if p.startswith("crates/data/src/")]
     doc["components"] = [{k: v for k, v in c.items() if not k.startswith("_")} for c in comps]
     inst.update({"CodegenReport": True, "AttestationReport": att_path.is_file(), "Instance": True,
-                 "CompContracts": contracts, "RustImpl": rust, "CImpl": cimpl, "CompTests": tests, "Scaffold": scaffold,
+                 "CompContracts": contracts, "RustImpl": rust,
+                 "RustImpl.woven": [c for c, r in rust.items() if r["regions"]],  # the files HAMR weaves regions into
+                 "CImpl": cimpl, "CompTests": tests, "Scaffold": scaffold,
                  "Schedule": schedules,
                  "GenCode": {"system": system, "data": data, "rest": [p for p in generated if p not in system and p not in data]}})
     doc["uncovered"] = sorted(p for p in written_once if p not in covered)  # written once, and no kind places them yet

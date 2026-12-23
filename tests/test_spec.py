@@ -5,8 +5,8 @@ import json
 import pytest
 
 from cvm_ledger import cli
-from cvm_ledger.appraise import ANCHORING, INTEGRITY, MISSING_GOLDEN_B64, RECORDED, RESULT, STACK, accepted, appraise, attest, classify, in_sync
-from cvm_ledger.appraise import inject_goldens, missing_golden, resolve_goldens
+from cvm_ledger.appraise import ANCHORING, INTEGRITY, RECORDED, RESULT, STACK, accepted, appraise, attest, classify, in_sync
+from cvm_ledger.appraise import resolve_goldens
 from cvm_ledger.common import LedgerError
 from cvm_ledger.config import LedgerConfig
 from cvm_ledger.conformance import check_bundle, check_directory
@@ -25,16 +25,19 @@ roots: [project, assurance]
 parties: {administrator: blesses, reviewer: signs off}
 kinds:
   Spec:      {per: file, content: digest, established: blessed, by: administrator, at: "project:spec/{file}"}
+  Model:     {per: file, content: bytes, established: blessed, by: administrator, at: "project:model/{file}"}
+  Contract:  {per: component, view-of: Model, region: block}
   Tool:      {per: name, content: digest, established: blessed, by: administrator}
   Gen:       {per: name, content: digest, established: generated, by: tool.gen, at: "project:gen/{name}"}
   Instance:  {per: project, content: bytes, established: generated, by: tool.gen, at: "assurance:instance.yaml"}
-  Impl:      {per: component, content: digest, established: recorded, at: "project:impl/{crate}.rs"}
-  Impl.part: {per: component, view-of: Impl, region: markers}
+  Impl:      {per: component, content: bytes, established: recorded, at: "project:impl/{crate}.rs"}
+  Impl.part: {per: component, view-of: Impl, region: part, established: generated, by: tool.gen}
+  Impl.todo: {per: component, view-of: Impl, region: unbuilt}
 tools:
   tool:
     at: "project:bin/tool"
     commands:
-      gen:   {run: [tool, gen, "{mode}", "project:spec:assurance:."], reads: [Spec], writes: [Gen, Instance]}
+      gen:   {run: [tool, gen, "{mode}", "project:spec:assurance:."], reads: [Spec], writes: [Gen, Instance, Impl.part]}
       check: {run: [tool, check], reads: [Spec]}
       "verify/{c}": {one-per: Impl, run: [tool, verify, "{crate}"], reads: ["Impl/{c}"]}
 """
@@ -43,6 +46,10 @@ measure:
   digest: {asp: hashfile, companion: goldenbytes_appr, recording: record_hashfile}
   bytes:  {asp: readfile, companion: goldenbytes_appr, recording: record_readfile}
 always-pass: magic_appr
+regions:
+  part:    {read-as: read_part, binary: readfile, companion: part_region_appr}
+  block:   {read-as: read_block, binary: readfile, companion: block_region_appr, args: {part_def: "{part_def}"}}
+  unbuilt: {status: to build}
 run:
   tool: {asp: run_tool, companion: run_tool_appr}
 terms:
@@ -59,6 +66,9 @@ judgments:
   "Verified/{c}":
     one-per: Impl
     evidence: {targets: ["Impl/{c}", "Impl/{c}.part", Gen/x], commands: ["tool.verify/{c}"], protocol: judge/Verified}
+  "Aligned/{c}":
+    one-per: Contract
+    evidence: {targets: ["Contract/{c}", "Impl/{c}.part", "Impl/{c}.todo", Tool/tool], protocol: judge/Aligned}
   Later:
     evidence: {targets: [Spec], protocol: null}
 """
@@ -74,13 +84,15 @@ artifacts:
 """
 # what the synthetic CVM reads where a real one would hash a binary: a primitive's digest is the slot the CVM reports for it
 STACK_VALUES = {"Primitive/cvm": b"self:v1", "Primitive/asp.hashfile": b"asp:hashfile:v1", "Primitive/asp.readfile": b"asp:readfile:v1",
-                "Primitive/asp.run_tool": b"asp:run_tool:v1", "asp:record_hashfile": b"asp:hashfile:v1", "asp:record_readfile": b"asp:readfile:v1"}
+                "Primitive/asp.run_tool": b"asp:run_tool:v1", "asp:record_hashfile": b"asp:hashfile:v1", "asp:record_readfile": b"asp:readfile:v1",
+                "asp:read_part": b"asp:readfile:v1", "asp:read_block": b"asp:readfile:v1"}
 
 
 def instance_text(gen=("x",), impl=("a1",), generated=True) -> str:
-    inst = {"Spec": ["a", "b"]}
+    inst = {"Spec": ["a", "b"], "Model": ["m"]}
     if generated:
-        inst.update({"Gen": list(gen), "Instance": True, "Impl": list(impl)})
+        inst.update({"Gen": list(gen), "Instance": True, "Impl": list(impl), "Impl.part": list(impl),
+                     "Contract": {c: {"of": "m", "part_def": "A_i"} for c in impl}})
     return json.dumps({"parameters": {"mode": "fast"}, "components": [{"c": "a1", "crate": "a1_a1"}, {"c": "b2", "crate": "b2_b2"}], "instances": inst})
 
 
@@ -156,18 +168,26 @@ def test_the_kind_decides_how_an_id_is_read_and_where_its_golden_is(tmp_path):
     assert s.is_result("tool.check.result") and s.is_result("tool.verify/a1.result") and not s.is_result("tool.nope.result")
     assert s.recorded_in("promote/tool.gen", "Gen/x") and not s.recorded_in("judge/GenAnchored", "Gen/x") and s.recorded_in("judge/x", "Impl/a1")
     assert s.stack_target("self") == s.stack_target("version") == "Primitive/cvm" and s.stack_target("asp:record_hashfile") == "Primitive/asp.hashfile"
-    with pytest.raises(SpecError, match="is a view"):
-        s.chain_of("Impl/a1.part")
+    # a view: a generated one has its own slot in its promote; another's reference is the file it is cut from
+    assert s.chain_of("Impl/a1.part") == "promote/tool.gen" and s.view_reference("Impl/a1.part", "Impl/a1") == ("promote/tool.gen", "Impl/a1.part")
+    assert s.view_reference("Contract/a1", "Model/m") == ("bless/Model/m", "Model/m") and s.knows("Contract/a1") and not s.knows("Impl/a1.todo")
+    with pytest.raises(SpecError, match="its reference is that artifact's"):
+        s.chain_of("Contract/a1")
+    with pytest.raises(SpecError, match="names 'Spec/a' as the file it was cut from"):
+        s.view_reference("Contract/a1", "Spec/a")
+    with pytest.raises(SpecError, match="no companion judges yet"):
+        s.chain_of("Impl/a1.todo")
     with pytest.raises(SpecError, match="of no kind"):
         s.chain_of("Nope/z")
     assert Specification.from_archive(s.archive()).sha256 == s.sha256 and Specification.from_archive(s.archive()).roots == s.roots
 
 
 @pytest.mark.parametrize("old, new, error", [
-    ("writes: [Gen, Instance]}", "writes: [Gen]}", "disagree on Instance"),
+    ("writes: [Gen, Instance, Impl.part]}", "writes: [Gen, Impl.part]}", "disagree on Instance"),
     ("by: tool.gen, at: \"project:gen/{name}\"}", "by: tool.nope, at: \"project:gen/{name}\"}", "not a declared command"),
     ("  Spec:      {per: file, content: digest, established: blessed, by: administrator,", "  Spec:      {per: file, content: digest, established: blessed, by: nobody,", "not a declared party"),
-    ("content: digest, established: recorded", "content: text, established: recorded", "content is 'text'"),
+    ("content: bytes, established: recorded", "content: text, established: recorded", "content is 'text'"),
+    ("view-of: Model, region: block}", "view-of: Spec, region: block}", "a region is cut from bytes"),
     ("reads: [Spec], writes", "reads: [Nope], writes", "of no kind"),
 ])
 def test_a_malformed_specification_is_refused(old, new, error):
@@ -181,20 +201,29 @@ def test_a_malformed_specification_is_refused(old, new, error):
 
 def test_a_projects_chains_and_plans_come_from_templates_and_the_instance_file(tmp_path):
     pr = Project(tmp_path)
-    assert chains(pr.spec, pr.inst) == ["bless/Spec/a", "bless/Spec/b", "bless/Tool/tool", "promote/tool.gen",
-                                        "judge/Check", "judge/GenAnchored", "judge/Verified/a1"]  # Later has no protocol; b2 has no Impl
+    assert chains(pr.spec, pr.inst) == ["bless/Spec/a", "bless/Spec/b", "bless/Model/m", "bless/Tool/tool", "promote/tool.gen", "judge/Check",
+                                        "judge/GenAnchored", "judge/Verified/a1", "judge/Aligned/a1"]  # Later has no protocol; b2 has no Impl
     p = plan(pr.spec, pr.inst, "promote/tool.gen")
     assert [(s.asp, s.target) for s in p.steps] == [("hashfile", "Spec/a"), ("hashfile", "Spec/b"), ("hashfile", "Tool/tool"),
-                                                    ("run_tool", "tool.gen.result"), ("record_hashfile", "Gen/x"), ("record_readfile", "Instance")]
+                                                    ("run_tool", "tool.gen.result"), ("record_hashfile", "Gen/x"), ("record_readfile", "Instance"),
+                                                    ("record_readfile", "Impl/a1.part")]  # the file a view is cut from, recorded whole
     args = {s.target: s.args for s in p.steps}
     assert args["Spec/a"] == {"filepath": "/p/spec/a", "env_var": ""} and args["Instance"]["filepath"] == "/a/instance.yaml"
     assert args["tool.gen.result"] == {"exe_args": ["tool", "gen", "fast", "/p/spec:/a"]}  # a placeholder filled, a path list resolved
     assert p.manifest["ASP_FS_MAP"] == {"record_hashfile": "hashfile", "record_readfile": "readfile"}
     assert p.session["Session_Context"]["ASP_Comps"]["record_hashfile"] == "magic_appr"
-    # a family: one instance per instance of its kind, with that component's values; a view is not measured yet
+    # a family: one instance per instance of its kind, with that component's values
     v = plan(pr.spec, pr.inst, "judge/Verified/a1")
-    assert [(s.asp, s.target) for s in v.steps] == [("record_hashfile", "Impl/a1"), ("hashfile", "Gen/x"), ("run_tool", "tool.verify/a1.result")]
-    assert v.steps[0].args["filepath"] == "/p/impl/a1_a1.rs" and v.steps[2].args == {"exe_args": ["tool", "verify", "a1_a1"]}
+    assert [(s.asp, s.target) for s in v.steps] == [("record_readfile", "Impl/a1"), ("read_part", "Impl/a1.part"), ("hashfile", "Gen/x"),
+                                                    ("run_tool", "tool.verify/a1.result")]
+    assert v.steps[0].args["filepath"] == "/p/impl/a1_a1.rs" and v.steps[3].args == {"exe_args": ["tool", "verify", "a1_a1"]}
+    # a view is measured as the file it is cut from, read whole; its arguments name that file and what locates the region
+    al = plan(pr.spec, pr.inst, "judge/Aligned/a1")
+    assert [(s.asp, s.target) for s in al.steps] == [("read_block", "Contract/a1"), ("read_part", "Impl/a1.part"), ("hashfile", "Tool/tool")]
+    assert al.steps[0].args == {"filepath": "/p/model/m", "env_var": "", "view_of": "Model/m", "part_def": "A_i"}
+    assert al.steps[1].args == {"filepath": "/p/impl/a1_a1.rs", "env_var": "", "view_of": "Impl/a1"}
+    assert al.manifest["ASP_FS_MAP"] == {"read_block": "readfile", "read_part": "readfile"}
+    assert al.session["Session_Context"]["ASP_Comps"]["read_block"] == "block_region_appr"  # Impl.todo's region has no companion: left out
     with pytest.raises(SpecError, match="no protocol template yet"):
         plan(pr.spec, pr.inst, "judge/Later")
     with pytest.raises(SpecError, match="root project is not bound"):
@@ -203,7 +232,7 @@ def test_a_projects_chains_and_plans_come_from_templates_and_the_instance_file(t
 
 def test_a_concretized_protocol_conforms_and_a_changed_one_is_told_apart(tmp_path):
     pr = Project(tmp_path)
-    assert len(pr.concretize()) == 7
+    assert len(pr.concretize()) == 9
     for chain in chains(pr.spec, pr.inst):
         proto = pr.proto(chain)
         assert proto.protocol_id == chain and Specification.from_archive(proto.specification).sha256 == pr.spec.sha256
@@ -306,13 +335,56 @@ def test_what_is_declared_recorded_is_measured_and_never_judged(tmp_path, config
     m, a, comps = attest(pr.client(), ledger, config, SUMM, pr.proto("judge/Verified/a1"))
     assert by_class(ledger, m.bid, comps)["Impl/a1"] == RECORDED and a.verdict.anchored and a.verdict.result == "clean"
     assert ("recorded", "judge/Verified/a1", ["Impl/a1"]) in [(g.source, g.chain, g.targets) for g in a.golden_provenance]
-    # an edit to developer code refuses nothing; an edit to generated code does
+    # an edit to developer code refuses nothing, although the same file's generated region is judged; an edit to generated code does
     m2, a2, _ = attest(pr.client(drift={"Impl/a1"}), ledger, config, SUMM, pr.proto("judge/Verified/a1"))
-    assert a2.verdict.anchored and "Impl/a1" not in [f.targ_id for f in a2.verdict.failing]
+    assert a2.verdict.anchored and not [f for f in a2.verdict.failing if f.cls == ANCHORING]
     _rec, payload, _s = fetch_package(ledger, m2.bid)
     assert b"Impl/a1:v2" in [__import__("base64").b64decode(x) for x in payload[0]["RawEv"]]  # and the edited bytes are in the signed bundle
     m3, a3, _ = attest(pr.client(drift={"Gen/x"}), ledger, config, SUMM, pr.proto("judge/Verified/a1"))
     assert not a3.verdict.anchored
+
+
+# ── views ───────────────────────────────────────────────────────────────────
+# What a region companion cuts and compares is tested where it is written (asp-libs, region_appr). Here: which file a
+# view is read as, and whose copy of it is the reference.
+
+
+def test_a_view_is_judged_on_its_region_against_its_parents_reference(tmp_path, config, ledger):
+    pr = Project(tmp_path)
+    pr.concretize()
+    heads = sanction(ledger, config, pr)
+    _m, _a, _c, blessing, _why = promote(pr.client(), ledger, config, SUMM, pr.proto("promote/tool.gen"))
+    m, a, comps = attest(pr.client(), ledger, config, SUMM, pr.proto("judge/Aligned/a1"))
+    assert a.verdict.anchored and a.verdict.protocol == "conforms"
+    assert by_class(ledger, m.bid, comps)["Contract/a1"] == ANCHORING
+    prov = {g.chain: g for g in a.golden_provenance if g.source == "blessing"}
+    # a view of a blessed file: the blessed file is its reference. A generated view: its own slot in the promote
+    assert (prov["bless/Model/m"].ref, prov["bless/Model/m"].targets) == (f"blessing/{heads['bless/Model/m'].bid}", ["Contract/a1"])
+    assert (prov["promote/tool.gen"].ref, prov["promote/tool.gen"].targets) == (f"blessing/{blessing.bundle_bid}", ["Impl/a1.part"])
+    # the rest of the file changes (a neighbour's contract; developer code around the markers): the whole file is unsanctioned, the view holds
+    _m, a2, _ = attest(pr.client(drift={"Model/m", "Impl/a1"}), ledger, config, SUMM, pr.proto("judge/Aligned/a1"))
+    assert a2.verdict.anchored
+    _m, whole, _ = attest(pr.client(drift={"Model/m"}), ledger, config, SUMM, pr.proto("bless/Model/m"))
+    assert not whole.verdict.anchored
+    # the region itself changes: refused, and the refusal names the region and the clause
+    _m, a3, comps3 = attest(pr.client(drift={"Contract/a1"}), ledger, config, SUMM, pr.proto("judge/Aligned/a1"))
+    failing = [f for f in a3.verdict.failing if f.cls == ANCHORING]
+    assert [f.targ_id for f in failing] == ["Contract/a1"] and json.loads(failing[0].reason)["regions"][0]["clauses"] == {"case C1": "differs"}
+    assert cli.readable(failing[0].reason) == "regions differ from the reference — R: case C1 differs"
+    _m, a4, _ = attest(pr.client(drift={"Impl/a1.part"}), ledger, config, SUMM, pr.proto("judge/Aligned/a1"))
+    assert [f.targ_id for f in a4.verdict.failing if f.cls == ANCHORING] == ["Impl/a1.part"]
+
+
+def test_a_view_with_no_reference_is_refused_not_passed(tmp_path, config, ledger):
+    pr = Project(tmp_path)
+    pr.concretize()
+    provision(ledger, config, pr, "bless/Tool/tool")  # the model is not blessed, and nothing was promoted
+    _m, a, _ = attest(pr.client(), ledger, config, SUMM, pr.proto("judge/Aligned/a1"))
+    failing = {f.targ_id: f.reason for f in a.verdict.failing if f.cls == ANCHORING}
+    assert set(failing) == {"Contract/a1", "Impl/a1.part"} and all("no-reference-region" in r for r in failing.values())
+    assert cli.readable(failing["Contract/a1"]) == "the reference holds no such region"
+    missing = {g.chain: g.targets for g in a.golden_provenance if g.source == "missing"}
+    assert (missing["bless/Model/m"], missing["promote/tool.gen"]) == (["Contract/a1"], ["Impl/a1.part"])
 
 
 # ── conformance ──────────────────────────────────────────────────────────────
@@ -431,15 +503,6 @@ def test_resolution_reads_the_archived_specification_not_the_one_on_disk(tmp_pat
     assert {"Spec/a", "Spec/b", "Tool/tool"} <= set(goldens) and len([g for g in prov if g.source == "blessing"]) == 3
 
 
-def test_a_missing_golden_is_one_its_companion_can_read():
-    comps = {"hashfile": "goldenbytes_appr", "hashfile_many": "hashfile_many_appr"}
-    assert missing_golden("hashfile", comps) == MISSING_GOLDEN_B64 == missing_golden("hashfile_many", None)
-    assert missing_golden("hashfile_many", comps) == "e30="  # {}: decodable, and no measured file set is empty
-    evt = lambda a, t: {"EvidenceT_CONSTRUCTOR": "asp_evt", "EvidenceT_BODY": ["P0", {"ASP_ID": a, "ASP_ARGS": {"asp_targid": t}}, {"EvidenceT_CONSTRUCTOR": "mt_evt"}]}  # noqa: E731
-    et = inject_goldens({"EvidenceT_CONSTRUCTOR": "split_evt", "EvidenceT_BODY": [evt("hashfile", "a"), evt("hashfile_many", "b")]}, {}, comps)
-    assert [n["EvidenceT_BODY"][1]["ASP_ARGS"]["golden_b64"] for n in et["EvidenceT_BODY"]] == [MISSING_GOLDEN_B64, "e30="]
-
-
 # ── the CLI and merging ──────────────────────────────────────────────────────
 
 
@@ -458,7 +521,7 @@ def test_cli_concretizes_promotes_judges_and_checks(tmp_path, config, ledger, mo
     out_dir = str(tmp_path / "protocols")
     assert cli.main(["concretize", "--spec", str(spec_dir), "--instance", str(tmp_path / "instance.yaml"),
                      "--root", "project=/p", "--root", "assurance=/a", "-o", out_dir]) == 0
-    assert "7 protocols" in capsys.readouterr().out
+    assert "9 protocols" in capsys.readouterr().out
     p = lambda c: f"{out_dir}/{directory_of(c)}"  # noqa: E731
     assert cli.main(["conforms", p("judge/Check"), "--instance", str(tmp_path / "instance.yaml")]) == 0
     assert "protocol conforms" in capsys.readouterr().out
@@ -470,7 +533,7 @@ def test_cli_concretizes_promotes_judges_and_checks(tmp_path, config, ledger, mo
     assert "NOT in sync (0 of 3 inputs" in capsys.readouterr().out
     assert cli.main(["provision", p("promote/tool.gen")]) == 2  # measure-then-bless is not how a promote advances
     assert "becomes the reference only when" in capsys.readouterr().err
-    for c in ("bless/Spec/a", "bless/Spec/b", "bless/Tool/tool"):
+    for c in ("bless/Spec/a", "bless/Spec/b", "bless/Model/m", "bless/Tool/tool"):
         assert cli.main(["provision", p(c)]) == 0
     capsys.readouterr()
     assert cli.main(["attest", p("judge/Check")]) == 0

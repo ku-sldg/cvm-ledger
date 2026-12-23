@@ -10,9 +10,12 @@ SYSML_LIBS="${SYSML_LIBS:-$HOME/Claude_workspace/sysml-aadl-libraries}"
 export CVM_LEDGER_DIR="${CVM_LEDGER_DIR:-$EX/ledger}" CVM_LEDGER_STATE_DIR="${CVM_LEDGER_STATE_DIR:-$EX/state}"
 # run_command_hamr finds `sireum` on PATH: the example's wrapper, so the tool measured is the tool run
 export ISOLETTE_SIREUM_HOME="${ISOLETTE_SIREUM_HOME:-$HOME/Applications/Sireum}" CVM_LEDGER_PATH_PREPEND="$EX/bin:$HOME/Claude_workspace/bin"
-BIDS="$CVM_LEDGER_STATE_DIR/bids.txt"; SCENES=",${1:-1,2,3,4,5,6,7,8},"; FAIL=0
+BIDS="$CVM_LEDGER_STATE_DIR/bids.txt"; SCENES=",${1:-1,2,3,4,5,6,7,8,9},"; FAIL=0
 MWF="$P/judge_ModelWellFormed"; GCA="$P/judge_GenCodeAnchored"; PROMOTE="$P/promote_hamr.codegen"
-REGULATE="$P/bless_SysModel_Regulate.sysml"
+REGULATE="$P/bless_SysModel_Regulate.sysml"; MONITOR="$P/bless_SysModel_Monitor.sysml"
+ALIGNED="$P/judge_GumboVerusConsistent_ma"   # the alignment judgment of one component: the Manage Alarm thread
+APP="$ISL/hamr/microkit/crates/thermostat_mt_ma_ma/src/component/thermostat_mt_ma_ma_app.rs"
+tweak() { "$PY" "$EX/tweak.py" "$@" || { echo "   tweak failed: $*"; FAIL=1; }; }
 
 scene() { printf '\n━━━ Scene %s: %s\n' "$1" "$2"; }
 say()   { printf -- '--- %s\n' "$*"; }
@@ -106,7 +109,32 @@ if on 6; then
 fi
 
 if on 7; then
-  scene 7 "conformance, and what the ledger holds"
+  scene 7 "a judgment about regions: one component's contract and the code HAMR wove from it"
+  say "GumboVerusConsistent for Manage Alarm: its GUMBO block in Monitor.sysml against the blessed file, its marker regions in the application file against the promote's copy"
+  want 0 attest "$ALIGNED" --strict
+  say "a neighbour's contract is edited in the same model file, and not blessed"
+  tweak "$ISL/sysml/Monitor.sysml" "part def Manage_Monitor_Mode_i" 'language "GUMBO" /*{' 'language "GUMBO" /*{\n      // a note in a neighbour'"'"'s contract'
+  say "the file as a whole is no longer the blessed one"
+  want 1 attest "$MONITOR"
+  say "this component's contract is untouched, so its judgment holds"
+  want 0 attest "$ALIGNED" --strict
+  say "now its own contract: one clause is weakened"
+  tweak "$ISL/sysml/Monitor.sysml" "part def Manage_Alarm_i" "lower_alarm_temp.degrees <= upper_alarm_temp.degrees;" "lower_alarm_temp.degrees < upper_alarm_temp.degrees;"
+  want 1 attest "$ALIGNED"
+  say "the model is restored"; git -C "$ISL" checkout -- sysml/Monitor.sysml
+  cp "$APP" "$APP.keep"
+  say "a developer edits the application file outside the markers: their code, recorded and never judged"
+  printf '\n// a developer note, outside any marker\n' >> "$APP"
+  want 0 attest "$ALIGNED" --strict
+  say "and inside a marker region: what HAMR wove is changed by hand"
+  tweak "$APP" "// BEGIN MARKER TIME TRIGGERED ENSURES" "// case REQ_MA_2" '// case REQ_MA_2\n        // weakened by hand'
+  want 1 attest "$ALIGNED"
+  say "restored"; mv "$APP.keep" "$APP"
+  want 0 attest "$ALIGNED" --strict
+fi
+
+if on 8; then
+  scene 8 "conformance, and what the ledger holds"
   say "the conformance tool on a stored run: its archived term against the template and the recorded instance file"
   want 0 conforms "$(recall mwf_measurement)"
   say "a protocol directory with one path changed by hand, checked before anything runs"
@@ -122,8 +150,8 @@ if on 7; then
   done
 fi
 
-if on 8; then
-  scene 8 "the model edit is withdrawn from the working tree (the ledger keeps its history)"
+if on 9; then
+  scene 9 "the model edit is withdrawn from the working tree (the ledger keeps its history)"
   git -C "$ISL" checkout -- sysml/Regulate.sysml && echo "   Regulate.sysml restored"
 fi
 

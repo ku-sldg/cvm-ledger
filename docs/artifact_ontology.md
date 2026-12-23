@@ -191,14 +191,35 @@ code-generation run, in one measurement, and a judgment about one
 component's contract is not disturbed by an edit to a neighbour's contract in
 the same file.
 
+Whose copy is the reference follows from the view's own declaration. A
+generated view (`RustImpl.woven`) is recorded, whole file, by the promote
+that writes it, under the view's id; that slot is its reference. Any other
+view (`CompContracts`) takes the reference of the file it is cut from: the
+measurement names that file in its arguments (`view_of`), and the blessed
+copy of it is the golden. A reference that holds no such region, an
+unblessed file or a first promote included, is a refusal, never a pass.
+
+Two region rules are built (`asp-libs`, `executables/region_appr`):
+
+| Rule | Cuts | Clauses start at |
+|---|---|---|
+| `hamr-markers` | the lines between `// BEGIN MARKER <name>` and `// END MARKER <name>`; a file has several regions | the comment that names one: `// assume X`, `// guarantee X`, `// case X` |
+| `gumbo-block` | the `language "GUMBO" /*{ … }*/` block of the part definition the arguments name | a declaration: `assume X "…" :`, `guarantee X …`, `case X …`. A case's own `assume` and `guarantee` lines are its body |
+
 **Clause detail.** A contract is a component's whole GUMBO block; a clause is
 one named assumption, guarantee or case inside it. A judgment is per
 component and covers the whole contract. The companion also cuts at clause
 names, found by content on both sides, and a refusal names the clauses that
 differ, in a structured form, and flags a difference outside any clause. The
-clause *names* come from HAMR's attestation report through the instance
-file; the comparison is ours and is a comparison of bytes. A short clause
-list cannot cause a false pass, only an unlabelled difference.
+comparison is ours and is a comparison of bytes. The clauses are found in
+the files themselves, in the model and in the woven code under the same
+names, so the cutter does not read HAMR's attestation report; the report's
+clause list, carried by the instance file, is what a consumer uses to know
+the full list. A short list cannot cause a false pass, only an unlabelled
+difference. A refusal is one JSON object:
+`{"mismatch": "regions", "regions": [{"region": …, "status": "differs" |
+"missing" | "added", "clauses": {"case X": "differs"}, "outside_clause":
+false}]}`.
 
 **A chain with no reference.** Its targets get an expected value that cannot
 match, in the form their companion reads, so the component fails and names
@@ -359,6 +380,13 @@ isolette with the real CVM:
   the release's own test first. Not gated on blessed inputs;
 - **`in-sync`**: the comparison of what a reference run read with the
   blessed inputs, printed and not yet recorded;
+- **views as targets**: a view is measured as the file it is cut from, read
+  whole under an id of its own, and judged by a region-aware companion
+  against that file's reference (§5). The alignment family
+  `GumboVerusConsistent/{c}` has a protocol, one instance per component with
+  a contract; on the isolette, an edit to a neighbour's contract or to
+  developer code leaves a component's judgment passing, and an edit to its
+  own contract or inside a marker region is refused by clause;
 - a measurement archiving the specification and the root bindings it was
   concretized with, so that all of the above can be derived again anywhere.
 
@@ -369,9 +397,12 @@ What the tools do not do yet:
   "it is what this run's reports give" is asked by `promote --check`, on the
   host. An auditor cannot yet repeat that from the bundle alone, although the
   reports are in it.
-- **Views are not measured.** A view in a `targets` list is left out of the
-  plan, and a family whose targets are views has no protocol. That is the
-  region-aware companion.
+- **The third condition of the alignment judgment.** It anchors the contract
+  to the blessed model and the woven code to the promote. That the promote
+  translated that same contract is the in-sync comparison at region
+  granularity, and is not computed.
+- **A file that is both recorded and a view's parent is read twice** when a
+  judgment names both (`VerusVerified` would); they could share one read.
 - **A protocol measures each target once**, not again after its commands.
 - Offline judgments other than `in-sync`, including `Complete`; the audit
   command; per-party keys.
@@ -401,7 +432,9 @@ What the tools do not do yet:
   therefore the offline comparison, not a re-appraisal.
 - **A contract can reach into another file.** In the isolette, the contracts
   of three components use definitions from `GUMBO_Library.sysml`, by the
-  attestation report. A `CompContracts` view may need several parents.
+  attestation report. The view is cut from the one file that holds the part
+  definition; the instance file lists the others under `uses`, and nothing
+  judges them for that component.
 - **Short names.** A component's id is the thread's own name. In the isolette
   these are unique and terse (`ma`, `oit`); the crate name is the whole
   instance path and cannot be derived from the short name. Whether short
@@ -414,7 +447,11 @@ What the tools do not do yet:
 - **Who blesses a release's specification**, and whether a pipeline party
   advances promotes.
 - **Where region rules are defined.** They are named in `protocols.yaml` and
-  implemented by companions; whether their definitions belong in the file.
+  implemented by companions in asp-libs; the file says in a comment what each
+  cuts. Whether a rule's definition should be data the approver reads.
+- **Companions are not in the stack check.** `stack` compares the binaries a
+  measurement dispatched. A companion runs in the appraisal, and its digest
+  is in the appraisal's own provenance, which nothing judges yet.
 - **Whether `bless-model` requires the model to type-check.**
 - **Tests, scaffolding and schedules**: recorded provisionally.
 - **Confidentiality** of whole application source in a replicated ledger.

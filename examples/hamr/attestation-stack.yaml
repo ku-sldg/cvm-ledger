@@ -36,6 +36,8 @@ artifacts:
   Primitive/asp.hashfile_many_appr:  {at: asp_bin:hashfile_many_appr,   measured-by: prov.asp}
   Primitive/asp.run_command_hamr_appr: {at: asp_bin:run_command_hamr_appr, measured-by: prov.asp}
   Primitive/asp.magic_appr:          {at: asp_bin:magic_appr,           measured-by: prov.asp}
+  Primitive/asp.marker_regions_appr: {at: asp_bin:marker_regions_appr,  measured-by: prov.asp}
+  Primitive/asp.gumbo_region_appr:   {at: asp_bin:gumbo_region_appr,    measured-by: prov.asp}
   Primitive/asp.sig:                 {at: asp_bin:sig,                  measured-by: prov.asp}
   Primitive/asp.sig_appr:            {at: asp_bin:sig_appr,             measured-by: prov.asp}
   Primitive/evidence-tools:          {at: evidence_tools:.}             # not dispatched by the CVM; used by the ledger to summarize and type-check

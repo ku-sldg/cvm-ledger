@@ -432,6 +432,38 @@ Departures and limits, for Adam to know:
   commands" part needs a term to carry a target twice.
 - **`workflow.yaml` is read by nothing.**
 
+## Step 5 of the update, as built (2026-12-22)
+
+- **asp-libs, branch `feature/region-appraisers`** (off `ledger-asps`), one
+  new package `executables/region_appr`: the cutter (`src/lib.rs`, five unit
+  tests) and three binaries. `marker_regions_appr` and `gumbo_region_appr`
+  are the companions of decisions 7 and 10; `region_cut` prints what they
+  compare (`markers <file>`, `gumbo <file> <part-def>`, `--against <ref>`),
+  for the audit of decision 12. Evidence = the current file's bytes; golden
+  = the reference copy's bytes; `part_def` names the contract.
+- **Clause detail (decision 11)**: clauses are cut by content on both sides
+  and a refusal is one JSON object naming regions and clauses, with
+  `outside_clause` for a difference in no named clause, and `missing` /
+  `added` for regions and clauses. `cvm-ledger` prints it as a line.
+- **`hashfile_many_appr`** returns a negative verdict on a golden it cannot
+  read, where it used to fail the run; the ledger's per-companion
+  missing-golden table is removed.
+- **cvm-ledger**: a view is measurable when its region rule has a companion;
+  it is planned as its parent file read whole under the rule's id, with
+  `view_of` and the rule's arguments; its golden is its own slot in the
+  promote (a generated view) or the reference of the file it names (any
+  other). The promote records, whole, each file HAMR weaves into.
+- **`GumboVerusConsistent/{c}`** has a protocol: seven instances on the
+  isolette. Scene 7 shows the four cases on the real CVM.
+- Departures: the cutter finds clauses in the files, not from HAMR's
+  attestation report (the report's list is in the instance file for
+  consumers). A reference with no region is a refusal. A file that is both
+  recorded and a view's parent is read twice, not once. The third condition
+  of the alignment judgment (decision 10's note) is not computed. The
+  companions' own digests are not in the `stack` check.
+- Adam's uncommitted asp-libs work (`hashfile_many`'s `exclude`, the `.bak`
+  key) is untouched and uncommitted on the new branch.
+
 ## Not yet decided
 
 Nothing from John's document. The walk-through covered §8.6 Q1–Q5 and gaps

@@ -39,7 +39,9 @@ protocol directories. A measurement of such a protocol archives the
 specification, and its appraisal reads each target's golden from the chain
 its kind names, `bless/<artifact>` or `promote/<tool>.<command>`; a kind
 declared recorded, and what a promote itself writes, is measured under a
-recording id and judged against nothing. The record reads the verdict
+recording id and judged against nothing. A view, a region of a file, is
+measured as the whole file and judged on the region only, by a region-aware
+companion (asp-libs `region_appr`) that names the clauses that differ. The record reads the verdict
 apart: `result` (the tool's own verdict), `anchored` (every target matched
 its reference), `stack` (the CVM's and ASPs' digests against the blessed
 primitives), and `protocol`, which is not the CVM's verdict but the

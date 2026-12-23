@@ -82,8 +82,15 @@ def location_of(spec: Specification, kind: Kind, target: str, name: str):
 
 
 def measurement_args(spec: Specification, inst: Instance, target: str) -> dict:
-    """The arguments of the ASP that measures `target`, from its kind's location and the instance file."""
+    """The arguments of the ASP that measures `target`, from its kind's location
+    and the instance file. A view is measured as its parent file, whole; its
+    arguments name the parent and what locates the region in it."""
     kind, name = spec.parse(target)
+    if kind.view:
+        parent = spec.target_id(spec.kinds[kind.view_of], inst.parent_name(kind, name))
+        var = inst.variables(kind, name)
+        extra = {a: substitute(str(t), var) for a, t in (spec.regions[kind.region].get("args") or {}).items()}
+        return {**measurement_args(spec, inst, parent), "view_of": parent, **extra}
     at = location_of(spec, kind, target, name)
     if at is None:
         raise SpecError(f"{target} has no location")
@@ -117,16 +124,16 @@ def instance_names(spec: Specification, inst: Instance, kind: Kind) -> List[str]
 
 def expand(spec: Specification, inst: Instance, refs: List[str], c: Optional[str] = None) -> List[str]:
     """The target ids a reads/writes/targets list names for this project: a
-    kind stands for all its instances. Views are left out: nothing measures
-    one yet."""
+    kind stands for all its instances. A view whose region no companion
+    judges yet is left out."""
     out: List[str] = []
     for ref in refs:
         ref = ref.replace("{c}", c) if c is not None else ref
         if ref in spec.kinds:
             kind = spec.kinds[ref]
-            ids = [] if kind.view else [spec.target_id(kind, n) for n in instance_names(spec, inst, kind)]
+            ids = [spec.target_id(kind, n) for n in instance_names(spec, inst, kind)] if spec.measurable(kind) else []
         else:
-            ids = [] if spec.parse(ref)[0].view else [ref]
+            ids = [ref] if spec.measurable(spec.parse(ref)[0]) else []
         out += [t for t in ids if t not in out]
     return out
 
@@ -153,8 +160,12 @@ def chains(spec: Specification, inst: Instance) -> List[str]:
 
 def _measure(spec: Specification, inst: Instance, chain: str, target: str) -> Step:
     kind, _name = spec.parse(target)
+    args = measurement_args(spec, inst, target)
+    if kind.view:  # read whole, as bytes: recorded by the promote that writes it, else judged on its region
+        asp = spec.measure["bytes"]["recording"] if spec.recorded_in(chain, target) else spec.regions[kind.region]["read-as"]
+        return Step(asp=asp, target=target, args=args)
     which = "recording" if spec.recorded_in(chain, target) else "asp"
-    return Step(asp=spec.measure[kind.content][which], target=target, args=measurement_args(spec, inst, target))
+    return Step(asp=spec.measure[kind.content][which], target=target, args=args)
 
 
 def _run(spec: Specification, inst: Instance, cid: str) -> Step:
@@ -216,6 +227,9 @@ def companion_of(spec: Specification, asp: str) -> str:
             return spec.always_pass
     for r in spec.run.values():
         if r["asp"] == asp:
+            return r["companion"]
+    for r in spec.regions.values():
+        if r["read-as"] == asp:
             return r["companion"]
     raise SpecError(f"no protocol template names a companion for {asp}")
 

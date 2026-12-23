@@ -16,9 +16,10 @@ installation of it. They name no project. The design is
 **Status.** `cvm_ledger/spec.py` reads the first three files and the stack
 file; `cvm-ledger concretize` writes a project's protocol directories from
 them and an instance file; `cvm-ledger conforms` checks a protocol against
-them. `workflow.yaml` is not read by anything yet. The region-aware
-companions `protocols.yaml` names are not built, so the kinds that are views
-are declared and not measured.
+them. `workflow.yaml` is not read by anything yet. Two of the three region
+rules of `protocols.yaml` have companions (asp-libs `region_appr`): marker
+regions and GUMBO blocks. The third, the code-generation directive, does
+not, so `CodegenConfig` is declared and not measured.
 
 A project supplies only its instance file:
 [../isolette/instance.yaml](../isolette/instance.yaml) is the isolette's.

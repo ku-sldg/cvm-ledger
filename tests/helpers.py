@@ -131,6 +131,11 @@ def slot_key(sp):
     return component_id(sp.asp, sp.args) or sp.asp
 
 
+def read_key(sp, key):
+    """Whose bytes a slot holds: a view is read as the file it is cut from."""
+    return sp.args.get("view_of") or key
+
+
 def fake_digest(doc):
     """The synthetic CVM's prov:input value for a request document, and the fake tool's digest of it."""
     return hashlib.sha256(canonical_json(doc)).digest()
@@ -166,7 +171,7 @@ def fill_rawev(et, session, nonces, drift=(), binding=None, inputs=None, judged_
             elif key in (inputs or {}):
                 raw.append(inputs[key])
             else:
-                raw.append(measured_value(key, drift))
+                raw.append(measured_value(read_key(sp, key), drift))
     return [{"RawEv": [base64.b64encode(b).decode() for b in raw]}, et]
 
 
@@ -177,6 +182,11 @@ def verdict_bytes(sp, drift=(), nonces=None, judged_inputs=None):
     if sp.asp in ("sig_appr", "magic_appr"):
         return b""
     golden = sp.args.get("golden_b64")
+    if sp.asp.endswith("_region_appr"):  # a region companion: the file outside the region does not matter; `drift` names a changed region
+        if not golden or base64.b64decode(golden) == bytes(32):
+            return b'{"mismatch": "no-reference-region", "kind": "synthetic"}'
+        region = {"region": "R", "status": "differs", "clauses": {"case C1": "differs"}, "outside_clause": False}
+        return json.dumps({"mismatch": "regions", "kind": "synthetic", "regions": [region]}).encode() if sp.args.get("asp_targid") in drift else b""
     if str(sp.args.get("asp_targid", "")).endswith(".result"):  # a live appraiser: the tool's exit, whatever the golden
         return b"exit 1" if sp.args["asp_targid"] in drift else b""
     if sp.asp == CHECK_NONCE_ASP:
@@ -185,7 +195,7 @@ def verdict_bytes(sp, drift=(), nonces=None, judged_inputs=None):
         return b"no golden"
     judged = sp.args.get("_judged_asp", "")
     key = component_id(judged, sp.args) or judged
-    actual = (judged_inputs or {}).get(key) or measured_value(key, drift)
+    actual = (judged_inputs or {}).get(key) or measured_value(read_key(sp, key), drift)
     return b"" if base64.b64decode(golden) == actual else b"mismatch"
 
 

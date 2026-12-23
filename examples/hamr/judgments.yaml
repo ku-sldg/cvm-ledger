@@ -75,8 +75,8 @@ judgments:
         - "RustImpl/{c}.woven"                          # a view: the application file is read, its marker regions are judged
         - Tool/hamr
       requires: ["bless/SysModel/*", promote/hamr.codegen, bless/Tool/hamr]
-      also: ["CodegenInSync on CompContracts/{c}"]      # the reference run translated this same contract: the third condition
-      protocol: null                                    # needs the region-aware companions
+      also: ["CodegenInSync on CompContracts/{c}"]      # the reference run translated this same contract: the third condition; not computed yet
+      protocol: judge/GumboVerusConsistent
     premises:
       hamr-translates-correctly:
         text: HAMR's translation of a GUMBO clause into Verus is correct; a clause that matches is a byte comparison, not a semantic one
