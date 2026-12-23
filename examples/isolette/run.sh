@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# The isolette example: cvm-ledger in the HAMR workflow, appraised through
-# artifacts.yaml, with a promote that advances on a clean exit alone. Usage: run.sh [scenes]   e.g. run.sh 1,2   (default: all).
-# The ledger and bids.txt persist between runs; scene 1 starts them afresh.
+# The isolette example: cvm-ledger in the HAMR workflow, driven by the
+# specification of a HAMR release (../hamr/) and this project's instance file.
+# Usage: run.sh [scenes]   e.g. run.sh 1,2   (default: all, from an empty ledger).
 set -u
-EX=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$EX/../.." && pwd)
-L="$REPO/.venv/bin/cvm-ledger"; PY="$REPO/.venv/bin/python"; P="$EX/protocols"
+EX=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$EX/../.." && pwd); SPEC="$REPO/examples/hamr"
+L="$REPO/.venv/bin/cvm-ledger"; PY="$REPO/.venv/bin/python"; P="$EX/protocols"; INSTANCE="$EX/instance.yaml"
 ISL="${ISL:-$HOME/Claude_workspace/INSPECTA-models/isolette}"
+SYSML_LIBS="${SYSML_LIBS:-$HOME/Claude_workspace/sysml-aadl-libraries}"
 export CVM_LEDGER_DIR="${CVM_LEDGER_DIR:-$EX/ledger}" CVM_LEDGER_STATE_DIR="${CVM_LEDGER_STATE_DIR:-$EX/state}"
 # run_command_hamr finds `sireum` on PATH: the example's wrapper, so the tool measured is the tool run
 export ISOLETTE_SIREUM_HOME="${ISOLETTE_SIREUM_HOME:-$HOME/Applications/Sireum}" CVM_LEDGER_PATH_PREPEND="$EX/bin:$HOME/Claude_workspace/bin"
@@ -17,7 +18,7 @@ scene() { printf '\n━━━ Scene %s: %s\n' "$1" "$2"; }
 say()   { printf -- '--- %s\n' "$*"; }
 on()    { [[ "$SCENES" == *",$1,"* ]]; }
 short() { sed -E 's/^[0-9a-f]{64}$/  bundle &/; s/(bundle [0-9a-f]{12})[0-9a-f]*/\1…/'; }
-run()   { echo "\$ cvm-ledger ${*//$P\//}" >&2; "$L" "$@"; }
+run()   { echo "\$ cvm-ledger ${*//$P\//}" | sed -E "s|--check .*|--check '<derive --check>'|" >&2; "$L" "$@"; }
 # want <exit> <verb...>: run, show the output with bids shortened, check the exit code; the output stays in $OUT
 want()  { local exp=$1; shift; OUT=$(run "$@" 2>&1); local rc=$?; echo "$OUT" | short
           if [ "$rc" -eq "$exp" ]; then echo "   → exit $rc, as expected"; else echo "   → exit $rc, EXPECTED $exp"; FAIL=1; fi; }
@@ -25,9 +26,20 @@ remember() { mkdir -p "$(dirname "$BIDS")"; grep -v "^$1=" "$BIDS" 2>/dev/null >
 recall()   { grep "^$1=" "$BIDS" | cut -d= -f2; }
 bids()     { echo "$OUT" | grep -E '^[0-9a-f]{64}$'; }
 
+# the three tools: derive the instance file, concretize the templates with it, and (inside cvm-ledger) check conformance
+DERIVE=("$PY" "$SPEC/tools/derive_instance.py" --project "$ISL" --library hamr-aadl
+        --param project=isolette --param "system=Isolette::Isolette_Single_Sensor" --param system-file=Isolette.sysml)
+derive()     { "${DERIVE[@]}" "$@" | sed 's/^/   /'; }
+concretize() { rm -rf "$P"; "$L" concretize --spec "$SPEC" --instance "$INSTANCE" -o "$P" \
+                 --root "project=$ISL" --root "hamr=$ISOLETTE_SIREUM_HOME" --root "sysml_libs=$SYSML_LIBS" --root "assurance=$EX" | sed 's/^/   /'; }
+CHECK="$(printf '%q ' "${DERIVE[@]}") --check $(printf '%q' "$INSTANCE")"   # is the instance file what this run's reports give?
+
 if on 1; then
-  scene 1 "the administrator blesses the model, the libraries and the tool: one chain each"
+  scene 1 "set up: what is known before any code generation, and the administrator's blessings"
   rm -rf "$CVM_LEDGER_DIR" "$CVM_LEDGER_STATE_DIR"
+  say "the instance file, from the project's layout alone; the templates filled in from it"
+  derive --layout-only -o "$INSTANCE"; concretize
+  say "the administrator blesses the model, the libraries, the tool, and the stack's binaries: one chain each"
   for d in "$P"/bless_*; do
     bid=$("$L" provision "$d" --note "administrator: initial sanction") || FAIL=1
     printf '  %-46s head %s…\n' "$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$d/meta.json")" "${bid:0:12}"
@@ -45,14 +57,11 @@ if on 2; then
 fi
 
 if on 3; then
-  scene 3 "a judgment reads thirteen chains; nobody has blessed its protocol yet"
+  scene 3 "a judgment reads thirteen chains; no instance of its protocol is blessed"
   say "ModelWellFormed: HAMR's type checker over the model, the libraries and the jar, each anchored to its own bless/ head"
   want 0 attest "$MWF"
-  say "the same run read strictly (CI, a release): the protocol and the stack must be as blessed"
+  say "read strictly, it does not pass yet: no code-generation run has recorded an instance file to check its arguments against"
   want 1 attest "$MWF" --strict
-  say "the protocol author blesses a measurement of the protocol: its term, session and manifest are now the reference"
-  want 0 provision "$MWF" --note "protocol author: reviewed term"
-  want 0 attest "$MWF" --strict
 fi
 
 if on 4; then
@@ -60,12 +69,16 @@ if on 4; then
   printf '\n// a reviewed change\n' >> "$ISL/sysml/Regulate.sysml"
   say "the developer's run: the type checker passes, the anchoring names the file"
   want 1 attest "$MWF"
+  say "the first promote of a project: its protocol lists no generated file, so the run cannot conform"
+  want 1 promote "$PROMOTE" --check "$CHECK"
+  say "the instance file derived again, now from that run's reports; the templates filled in again"
+  derive -o "$INSTANCE"; concretize
   say "a run in which HAMR fails never becomes the reference: a syntax error, for one run"
   printf 'part def {\n' >> "$ISL/sysml/Regulate.sysml"
-  want 1 promote "$PROMOTE"
+  want 1 promote "$PROMOTE" --check "$CHECK"
   sed -i '' -e '$ d' "$ISL/sysml/Regulate.sysml"
-  say "the pipeline promotes: HAMR runs in place under the CVM; a clean exit is the one condition"
-  want 0 promote "$PROMOTE"
+  say "the same code generation, recorded in full: a clean exit and a conforming run are the conditions"
+  want 0 promote "$PROMOTE" --check "$CHECK"
   remember promote "$(bids | head -1)"
   say "sanctioned is a comparison made afterwards: this run read a Regulate.sysml nobody has blessed"
   want 1 in-sync promote/hamr.codegen
@@ -76,14 +89,13 @@ if on 5; then
   want 0 provision "$REGULATE" --note "administrator: reviewed change"
   say "the reference run read exactly these bytes, so it is in sync as it stands"
   want 0 in-sync promote/hamr.codegen
-  say "and the judgment follows the new head with no act of its own"
+  say "and the judgment passes strictly, with no blessing of its own: anchored, conforming, the stack as blessed"
   want 0 attest "$MWF" --strict
-  remember mwf_appraisal "$(bids | sed -n 2p)"
+  remember mwf_measurement "$(bids | sed -n 1p)"; remember mwf_appraisal "$(bids | sed -n 2p)"
 fi
 
 if on 6; then
-  scene 6 "generated code is anchored to the promote head"
-  want 0 provision "$GCA" --note "protocol author: reviewed term"
+  scene 6 "generated code is anchored to the promote's reference"
   want 0 attest "$GCA" --strict
   remember gca_appraisal "$(bids | sed -n 2p)"
   f="$ISL/hamr/microkit/types/include/sb_aadl_types.h"; cp "$f" "$f.keep"
@@ -94,7 +106,13 @@ if on 6; then
 fi
 
 if on 7; then
-  scene 7 "what the ledger holds"
+  scene 7 "conformance, and what the ledger holds"
+  say "the conformance tool on a stored run: its archived term against the template and the recorded instance file"
+  want 0 conforms "$(recall mwf_measurement)"
+  say "a protocol directory with one path changed by hand, checked before anything runs"
+  "$PY" -c 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("/sysml/Monitor.sysml","/elsewhere/Monitor.sysml"))' "$MWF/asp_args.json"
+  want 1 conforms "$MWF" --instance "$INSTANCE"
+  concretize > /dev/null
   say "records: $(wc -l < "$CVM_LEDGER_DIR/ledger.jsonl" | tr -d ' ') transactions in $CVM_LEDGER_DIR/ledger.jsonl"
   say "what the promote's reference rests on:"
   "$PY" "$EX/provenance.py" --blessing "$(recall promote)"

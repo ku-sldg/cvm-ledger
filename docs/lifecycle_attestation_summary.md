@@ -95,14 +95,16 @@ with contracts.
 
 ## What exists and what does not
 
-Exists, on the branch `feature/ontology-appraisal`: cvm-ledger with chains,
-blessing and provenance; appraisal through a per-project declaration file,
-with expected values from several chains and a verdict read apart into
-`result`, `anchored`, `protocol` and `stack`; recording ids; the isolette
-run end to end on the real CVM, in the earlier design.
+Exists, on the branch `feature/ontology-appraisal`, tested and run end to end
+on the isolette with the real CVM: the specification as something tools
+read; the derive tool; the concretizer; the conformance tool, whose result
+is the verdict's `protocol`; appraisal with expected values from several
+chains, the stack against its own blessed chains, and recorded kinds; a
+promote that advances on a clean exit and a conforming run, ungated by
+blessings; the offline in-sync comparison.
 
-Does not exist: the specification as something a tool reads; the instance
-file's derivation; the concretizing and conformance tools; region-aware
-companions; the mechanical promote; offline judgments including `Complete`;
-the audit command; the stack's chains; per-party keys. The order of work is
+Does not exist: region-aware companions, so no view is measured yet and the
+alignment and verification families have no protocol; the derive tool
+running inside the CVM; offline judgments including `Complete`; the audit
+command; per-party keys. The order of work is
 in [doc18_reply_notes.md](doc18_reply_notes.md).

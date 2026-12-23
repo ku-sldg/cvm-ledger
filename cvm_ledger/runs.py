@@ -32,7 +32,7 @@ from .config import LedgerConfig, load_appraiser_id, tool_version
 from .summarizer import Summarizer, check_evidence_type, check_term_typed, nonce_key
 from .copland import nonce_evidence
 from .cvm import CvmClient, ProtocolDir
-from .ontology import Ontology
+from .spec import Specification
 from .ledger import (
     ACTION_RUN,
     PROV_ASP_COMPS,
@@ -240,7 +240,7 @@ def measurement_record(bundle: Bundle, desc: PackageDescription, ledger: Ledger,
         response_sha256=desc.response_sha256, blob=archive_response(bundle.response, ledger.blobs),
         rawev_count=desc.rawev_count, rawev_sha256=desc.rawev_sha256, signature=desc.signature,
         request=request_files(bundle.request, bundle.manifest, ledger.blobs),
-        ontology=ledger.blobs.put(bundle.ontology.encode(), "yaml") if bundle.ontology is not None else None,
+        specification=ledger.blobs.put(bundle.specification.encode(), "json") if bundle.specification is not None else None,
         **record_env(config))
 
 
@@ -249,14 +249,15 @@ def measurement_record(bundle: Bundle, desc: PackageDescription, ledger: Ledger,
 
 def run_measurement(client: CvmClient, protocol: ProtocolDir, summarizer: Summarizer) -> Bundle:
     """Run the wrapped term on the CVM; the bundle is described, not judged."""
-    if protocol.ontology is not None:  # a target the ontology lacks would have no chain to be judged against
-        Ontology(protocol.ontology).check_protocol(protocol.protocol_id, [(t["asp_id"], t["targ_id"]) for t in protocol.target_records()],
-                                                   (protocol.session.get("Session_Context") or {}).get("ASP_Comps") or {})
+    if protocol.specification is not None:  # a target the specification lacks would have no chain to be judged against
+        Specification.from_archive(protocol.specification).check_protocol(
+            protocol.protocol_id, [(t["asp_id"], t["targ_id"]) for t in protocol.target_records()],
+            (protocol.session.get("Session_Context") or {}).get("ASP_Comps") or {})
     lp = ledger_protocol(protocol)
     request = measurement_request(lp)
     check_term_typed(request["TERM"], request["EVIDENCE"], request["ATTESTATION_SESSION"], summarizer)
     response = client.run(lp.manifest, request)
-    bundle = Bundle.of_run(protocol.protocol_id, lp.manifest, request, response, ontology=protocol.ontology)
+    bundle = Bundle.of_run(protocol.protocol_id, lp.manifest, request, response, specification=protocol.specification)
     describe(bundle, summarizer)
     return bundle
 

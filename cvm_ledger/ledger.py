@@ -145,7 +145,7 @@ class BlobRef(BaseModel):
     locations: List[Location] = []
 
 
-BLOB_EXT = {"gzip+json": ".json.gz", "json": ".json", "yaml": ".yaml"}
+BLOB_EXT = {"gzip+json": ".json.gz", "json": ".json"}
 
 
 class BlobStore:
@@ -203,9 +203,9 @@ class BlobStore:
         except ValueError:
             return None
 
-    def ontology_text(self, rec: "BundleRecord") -> Optional[str]:
-        """The artifacts.yaml a bundle was measured under, or None."""
-        data = self.get(rec.ontology) if rec.ontology is not None else None
+    def specification_text(self, rec: "BundleRecord") -> Optional[str]:
+        """The specification, with its root bindings, a bundle was measured under; None for one taken without."""
+        data = self.get(rec.specification) if rec.specification is not None else None
         return data.decode() if data is not None else None
 
     def prov_view(self, rec: "BundleRecord") -> Optional["ProvView"]:
@@ -232,21 +232,25 @@ class FailingComponent(BaseModel):
     targ_id: Optional[str] = None
     appr_asp: str = ""
     reason: str = ""
-    cls: str = ""  # under an ontology: integrity | result | anchoring | protocol | stack
+    cls: str = ""  # under a specification: integrity | result | anchoring | stack
 
 
 class Verdict(BaseModel):
-    """An appraisal bundle's reading. `passed`: every component held. Under
-    an ontology the classes are read apart (appraise.py): `result`, the
-    commands' own verdicts; `anchored`, every target matched the head of its
-    chain; `protocol` and `stack`, the run's documents and its binaries
-    against the head of the protocol's own chain."""
+    """An appraisal bundle's reading. Without a specification, `passed`:
+    every component held. Under one the reading is taken apart
+    (appraise.py): `result`, the commands' own verdicts; `anchored`, every
+    target matched its reference; `stack`, the CVM's and the ASPs' digests
+    against the blessed primitives; `protocol`, the conformance tool's
+    statement about the protocol that ran, with the instance file it was
+    checked against; and `passed`, all of it."""
 
     passed: bool
     result: Optional[Literal["clean", "failed", "none"]] = None
     anchored: Optional[bool] = None
-    protocol: Optional[Literal["blessed", "unblessed", "changed"]] = None
     stack: Optional[Literal["blessed", "unblessed", "changed"]] = None
+    protocol: Optional[Literal["conforms", "differs", "unchecked"]] = None
+    protocol_differences: List[str] = []
+    protocol_instance: Optional[str] = None  # the bundle whose recorded instance file the protocol was checked against
     components_total: int = 0
     failing: List[FailingComponent] = []
     components_blob: Optional[BlobRef] = None
@@ -273,7 +277,7 @@ class GoldenProvenance(BaseModel):
     `blessing/` or `bundle/` key whose slots (and, for the `input:*` slots,
     whose archived documents' digests) were injected for `targets`, or
     `request`: the verified tool's digest of a document of the judged
-    bundle's own archived request (design.md §15). Under an ontology there
+    bundle's own archived request (design.md §15). Under a specification there
     is one entry per chain: `missing` lists the targets of a chain with no
     head (they cannot match), `live` the results no golden judges, and
     `recorded` what a promote wrote, measured under the signature and judged
@@ -309,7 +313,7 @@ class BundleRecord(LedgerRecord):
     verdict: Optional[Verdict] = None  # appraisal only
     golden_provenance: Optional[List[GoldenProvenance]] = None  # appraisal only
     request: Optional[RequestFiles] = None
-    ontology: Optional[BlobRef] = None  # the artifacts.yaml the measurement ran under; an appraisal carries its judged bundle's
+    specification: Optional[BlobRef] = None  # what the measurement ran under, with its root bindings; an appraisal carries its judged bundle's
 
     @model_validator(mode="after")
     def _role_invariants(self) -> "BundleRecord":

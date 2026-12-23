@@ -6,13 +6,13 @@
 #
 # Blessed once per HAMR release, with protocols.yaml, judgments.yaml and
 # workflow.yaml; every installation of that release shares the blessing.
-# Design: docs/artifact_ontology.md. DRAFT; nothing reads this file yet.
+# Design: docs/artifact_ontology.md. Read by cvm_ledger/spec.py.
 
 schema: artifact-specification/v0
 release: hamr 4.20260720
 
 # A location is <root>:<relpath>. Roots are named here and bound by the host.
-roots: [project, hamr, sysml_libs]
+roots: [project, hamr, sysml_libs, assurance]
 
 parties:
   administrator: blesses the model, the libraries and the tools
@@ -25,8 +25,9 @@ parties:
 # established  blessed   a party vouches for the bytes: its own chain bless/<id>
 #              generated a tool command produces it: its slot in promote/<tool>.<command>
 #              recorded  measured and signed, judged against nothing
-# at           where an instance is; {file}, {c}, {crate} come from the instance file
-# instances    how the instance file's list for this kind is derived
+# at           where an instance is; {file}, {c}, {crate}, {name} come from the instance file.
+#              `files: from-instance` takes the file list itself from the instance file
+# derived-from how the instance file's list for this kind is derived (prose; the derive tool implements it)
 # A view (view-of, region) is a region of another kind's bytes. It is never
 # measured by itself: its parent is read whole, and a region-aware companion
 # judges the region against the parent's reference (docs §5).
@@ -37,20 +38,20 @@ kinds:
   # what the administrator blesses
   SysModel:
     {per: file, content: bytes, established: blessed, by: administrator,
-     at: "project:sysml/{file}", instances: every .sysml file of the project's model directory}
+     at: "project:sysml/{file}", derived-from: every .sysml file of the project's model directory}
   SysLib:
     {per: name, content: digest-map, established: blessed, by: administrator,
-     at: {tree: "sysml_libs:.", suffix: .sysml}, instances: [hamr-aadl]}
+     at: {tree: "sysml_libs:.", suffix: .sysml}, derived-from: the library trees the project's sourcepath names}
   Tool:
     {per: name, content: digest, established: blessed, by: administrator,
-     instances: one per entry of `tools` below}
+     derived-from: one per tool below that has a location}
 
   # views of the model
   CodegenConfig:
     {per: project, view-of: SysModel, region: hamr-directive-comment}
   CompContracts:
     {per: component, view-of: SysModel, region: gumbo-block, anchor: "{classifier}",
-     instances: components the codegen report gives a gumboReport}
+     derived-from: components the codegen report gives a gumboReport}
 
   # what HAMR generates
   CodegenReport:
@@ -61,39 +62,40 @@ kinds:
      at: "project:hamr/microkit/attestation/sysml_attestation_report.json"}
   GenCode:
     {per: name, content: digest-map, established: generated, by: hamr.codegen,
-     at: {root: "project:hamr/microkit", files: from-instance-file},
-     instances: [system, data, rest], note: the files the codegen report marks overwrittenIfExists}
+     at: {root: "project:hamr/microkit", files: from-instance},
+     derived-from: "the files the codegen report marks overwrittenIfExists, in three sets: system, data, rest"}
 
   # what people write: recorded, never compared with an approved copy
   RustImpl:
     {per: component, content: bytes, established: recorded,
      at: "project:hamr/microkit/crates/{crate}/src/component/{crate}_app.rs",
-     instances: components the codegen report gives a rustReport}
+     derived-from: components the codegen report gives a rustReport}
   RustImpl.woven:                    # the generated regions inside it: anchored to the code-generation run
     {per: component, view-of: RustImpl, region: hamr-markers, established: generated, by: hamr.codegen}
   CImpl:
     {per: component, content: bytes, established: recorded,
      at: "project:hamr/microkit/components/{crate}/src/{crate}_user.c",
-     instances: every component}
+     derived-from: every component}
   CompTests:                         # provisional: revisit if tests differ from developer code
     {per: component, content: digest-map, established: recorded,
      at: {files: ["project:hamr/microkit/crates/{crate}/src/test/mod.rs",
                   "project:hamr/microkit/crates/{crate}/src/test/tests.rs"]},
-     instances: as RustImpl}
+     derived-from: as RustImpl}
   Scaffold:                          # provisional: Cargo.toml and the toolchain pin can change a build or a proof
     {per: component, content: digest-map, established: recorded,
      at: {files: ["project:hamr/microkit/crates/{crate}/Cargo.toml",
                   "project:hamr/microkit/crates/{crate}/Makefile",
                   "project:hamr/microkit/crates/{crate}/rust-toolchain.toml"]},
-     instances: as RustImpl}
+     derived-from: as RustImpl}
   Schedule:                          # provisional: a schedule has a validity judgment with a review half
     {per: name, content: digest, established: recorded,
-     at: "project:hamr/microkit/{name}.schedule.xml", instances: [microkit, monitor.microkit]}
+     at: "project:hamr/microkit/{name}.schedule.xml", derived-from: the schedule files the codegen report lists}
 
-  # the project's instance file is itself an artifact
+  # the project's instance file is itself an artifact: derived from a run's
+  # reports by the release's derive tool, and recorded by that run
   Instance:
-    {per: project, content: bytes, established: generated, by: ledger.derive-instance,
-     at: "project:assurance/instance.yaml"}
+    {per: project, content: bytes, established: generated, by: hamr.codegen,
+     at: "assurance:instance.yaml"}
 
 # ── tools ────────────────────────────────────────────────────────────────────
 # The tool named t is the artifact Tool/t; every command of it reads that
@@ -114,16 +116,10 @@ tools:
               --output-dir, "project:hamr", --sel4-output-dir, "project:hamr/microkit",
               "project:sysml/{system-file}"]
         reads:  [SysModel, SysLib]
-        writes: [CodegenReport, AttestationReport, GenCode, RustImpl.woven]
+        writes: [CodegenReport, AttestationReport, Instance, GenCode, RustImpl.woven]
       tipe:
         run:   [hamr, sysml, tipe, --sourcepath, "project:sysml:sysml_libs:."]
         reads: [SysModel, SysLib]
-  ledger:                            # the tool that derives the instance file (docs §4)
-    at: null                         # not built
-    commands:
-      derive-instance:
-        reads:  [CodegenReport, AttestationReport]
-        writes: [Instance]
   verus:                             # declared to show a per-component family; not exercised by the example
     at: null
     commands:

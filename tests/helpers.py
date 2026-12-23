@@ -280,8 +280,9 @@ class SynthClient(CvmClient):
     the input nonces are copied or retained as the real one does, and
     appraisal runs judge the request's evidence."""
 
-    def __init__(self, targets=None, signed=True, prov=True, drift=()):
+    def __init__(self, targets=None, signed=True, prov=True, drift=(), files=None):
         self.signed, self.prov, self.drift = signed, prov, set(drift)
+        self.files = dict(files or {})  # {target or prov slot: bytes}: what is read there, in place of the synthetic value
         self.requests = []
 
     def run(self, manifest, request):
@@ -290,11 +291,13 @@ class SynthClient(CvmClient):
         evidence = request["EVIDENCE"]
         et = expected_et(request["TERM"], evidence[1], session, self.signed, self.prov)
         inputs = {f"input:{k}": fake_digest(d) for k, d in (("manifest", manifest), ("session", session), ("term", request["TERM"]), ("evidence", evidence))}
+        inputs.update({k: v for k, v in self.files.items() if k not in self.drift})
         binding, judged_inputs = None, None
         if "APPR" in term_constructors(request["TERM"]):
             binding = hashlib.sha256(b"".join(rawev_bytes(evidence))).digest()
             judged_et, judged_raw = evidence[1]["EvidenceT_BODY"][1], rawev_bytes(evidence)[1:]
             judged_inputs = {slot_key(sp): judged_raw[sp.start] for sp in slot_layout(judged_et, session) if sp.asp == "prov:input"}
+            judged_inputs.update({k: v for k, v in self.files.items() if k not in self.drift})
         payload = fill_rawev(et, session, input_nonces(evidence, session), drift=self.drift, binding=binding,
                              inputs=inputs, judged_inputs=judged_inputs)
         return {"TYPE": "RESPONSE", "ACTION": "RUN", "SUCCESS": True, "PAYLOAD": payload}

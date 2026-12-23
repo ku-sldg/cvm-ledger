@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 import tempfile
 from typing import List, Optional
@@ -15,7 +16,10 @@ from .common import LedgerError
 from .config import CvmConfig, LedgerConfig
 from .cvm import CvmError, CvmSubprocessClient, ProtocolDir
 from .ledger_immudb import open_ledger
+from .conformance import Conformance, check_bundle as conformance_of, check_directory
+from .plan import chains, concretize
 from .prov import bless, promote, show
+from .spec import Instance, Specification
 from .runs import publish_measurement, run_measurement
 from .summarizer import Component, VerifiedSummarizer, overall
 from .sync import Ingest, backup, everything, open_locator, references, sync
@@ -32,11 +36,12 @@ def _summarizer() -> VerifiedSummarizer:
 
 
 def print_verdict(components: List[Component], classes: Optional[List[str]] = None, provenance: Optional[list] = None,
-                  strict: bool = False, on: tuple = ACCEPTED_ON) -> int:
-    """The reading and every failing component. Under an ontology a run is
-    `accepted` when its integrity, results and anchoring held, and `passed`
-    when every class did; the exit code follows the first, or the second
-    with `strict`. What does not count is named, not itemized."""
+                  strict: bool = False, on: tuple = ACCEPTED_ON, conf: Optional[Conformance] = None) -> int:
+    """The reading and every failing component. Under a specification a run
+    is `accepted` when its integrity, results and anchoring held, and `passed`
+    when every class did and its protocol conforms; the exit code follows the
+    first, or the second with `strict`. What does not count is named, not
+    itemized."""
     n = len(components)
     if classes is None:
         failing = [c for c in components if not c.passed]
@@ -48,10 +53,12 @@ def print_verdict(components: List[Component], classes: Optional[List[str]] = No
             print(f"  {c.targ_id or c.target_asp}: {c.appr_asp}: {c.reason or 'failed'}")
         return EXIT_FAILED_VERDICT
     r = reading(components, classes, provenance or [])
-    ok = accepted(components, classes, strict, on)
-    word = "passed" if r["passed"] else ("accepted" if ok else "FAIL")
+    protocol = conf.status if conf is not None else "unchecked"
+    conforms = protocol == "conforms"
+    ok = accepted(components, classes, strict, on, conforms)
+    word = "passed" if r["components_held"] and conforms else ("accepted" if ok else "FAIL")
     parts = [f"{n} components", *([f"result {r['result']}"] if r["result"] != "none" else []),
-             "anchored" if r["anchored"] else "not anchored", f"protocol {r['protocol']}", f"stack {r['stack']}"]
+             "anchored" if r["anchored"] else "not anchored", f"protocol {protocol}", f"stack {r['stack']}"]
     print(f"verdict: {word} ({'; '.join(parts)})")
     failing = [(c, k) for c, k in zip(components, classes) if not held(c, k)]
     lines: dict = {}  # a repeated slot (asp:<id> once per dispatch) is one line
@@ -65,7 +72,17 @@ def print_verdict(components: List[Component], classes: Optional[List[str]] = No
     for k in dict.fromkeys(k for _c, k in failing if not (strict or k in on)):
         names = list(dict.fromkeys(c.targ_id or c.target_asp for c, kk in failing if kk == k))
         print(f"  (not counted) [{k}] {', '.join(names)}")
+    if conf is not None and not conforms:
+        for d in conf.differences:
+            print(f"  {'' if strict else '(not counted) '}[protocol] {d}")
     return EXIT_OK if ok else EXIT_FAILED_VERDICT
+
+
+def _conf(rec) -> Optional[Conformance]:
+    """The conformance an appraisal record carries, as the tool's result."""
+    v = rec.verdict
+    return None if v is None or v.protocol is None else Conformance(status=v.protocol, differences=v.protocol_differences,
+                                                                    instance_from=v.protocol_instance)
 
 
 def _publish(bundle: Bundle, ledger, config: LedgerConfig) -> int:
@@ -74,7 +91,7 @@ def _publish(bundle: Bundle, ledger, config: LedgerConfig) -> int:
         return EXIT_OK
     rec, components = publish_appraisal(bundle, ledger, config, _summarizer())
     print(rec.bid)
-    return print_verdict(components, classify(ledger, rec.inputs[0].bid, components), rec.golden_provenance)
+    return print_verdict(components, classify(ledger, rec.inputs[0].bid, components), rec.golden_provenance, conf=_conf(rec))
 
 
 def cmd_measure(args) -> int:
@@ -113,16 +130,65 @@ def cmd_provision(args) -> int:
 def cmd_promote(args) -> int:
     config = LedgerConfig()
     ledger = open_ledger(config)
-    measurement, appraisal, components, blessing = promote(_client(), ledger, config, _summarizer(),
-                                                           ProtocolDir.load(args.protocol_dir), note=args.note or "")
+
+    def check() -> Optional[str]:
+        if not args.check:
+            return None
+        done = subprocess.run(args.check, shell=True, capture_output=True, text=True)
+        return None if done.returncode == 0 else f"the release's check refused the run: {(done.stdout or done.stderr).strip()[:200]}"
+
+    measurement, appraisal, components, blessing, why = promote(_client(), ledger, config, _summarizer(),
+                                                                ProtocolDir.load(args.protocol_dir), note=args.note or "", check=check)
     print(measurement.bid)
     print(appraisal.bid)
-    print_verdict(components, classify(ledger, measurement.bid, components), appraisal.golden_provenance, on=ADVANCES_ON)
+    v = appraisal.verdict
+    print_verdict(components, classify(ledger, measurement.bid, components), appraisal.golden_provenance, on=ADVANCES_ON, conf=_conf(appraisal))
     if blessing is None:
-        print(f"reference of {measurement.protocol_id} not advanced: a command did not exit cleanly")
+        print(f"reference of {measurement.protocol_id} not advanced: {why}")
         return EXIT_FAILED_VERDICT
     print(f"reference of {measurement.protocol_id} advanced: blessing/{blessing.bundle_bid}")
     return EXIT_OK
+
+
+def _roots(args) -> dict:
+    """Root bindings: the stack's from the CVM configuration, then --root name=path."""
+    cvm = CvmConfig()
+    roots = {"cvm": cvm.cvm_binary, "asp_bin": cvm.asp_bin, "evidence_tools": cvm.evidence_tools}
+    for r in args.root or []:
+        name, sep, path = r.partition("=")
+        if not sep:
+            raise LedgerError(f"--root {r}: write <name>=<path>")
+        roots[name] = path
+    return roots
+
+
+def cmd_concretize(args) -> int:
+    spec = Specification.load(args.spec, _roots(args))
+    done = concretize(spec, Instance.load(args.instance), args.out, args.chain or None)
+    print(f"{args.out}: {len(done)} protocols")
+    for form in ("bless", "promote", "judge"):
+        ids = [c for c in done if c.startswith(form + "/")]
+        print(f"  {form}: {len(ids)}" + (f" ({', '.join(ids)})" if len(ids) <= 4 else ""))
+    return EXIT_OK
+
+
+def cmd_conforms(args) -> int:
+    """A stored measurement against its template and the recorded instance file, or a protocol directory against a given one."""
+    if args.instance:
+        protocol = ProtocolDir.load(args.what)
+        if protocol.specification is None:
+            raise LedgerError(f"{args.what} names no specification")
+        diffs = check_directory(Specification.from_archive(protocol.specification), Instance.load(args.instance), protocol)
+        conf = Conformance(status="conforms" if not diffs else "differs", differences=diffs)
+    else:
+        ledger = open_ledger(LedgerConfig())
+        conf = conformance_of(ledger, ledger.get(args.what))
+        if conf is None:
+            raise LedgerError(f"{args.what} was measured without a specification")
+    print(f"protocol {conf.status}" + (f" (instance file of {conf.instance_from})" if conf.instance_from else ""))
+    for d in conf.differences:
+        print(f"  {d}")
+    return EXIT_OK if conf.status == "conforms" else EXIT_FAILED_VERDICT
 
 
 def cmd_in_sync(args) -> int:
@@ -141,10 +207,11 @@ def cmd_appraise(args) -> int:
         bundle = run_appraisal(_client(), ledger, args.bid, _summarizer(), args.against)
         components = interpret(bundle, _summarizer())
         print(bundle.write(args.out or tempfile.mkdtemp(prefix="cvm-ledger-")))
-        return print_verdict(components, classify(ledger, args.bid, components), bundle.meta.against, args.strict)
+        return print_verdict(components, classify(ledger, args.bid, components), bundle.meta.against, args.strict,
+                             conf=conformance_of(ledger, ledger.get(args.bid)))
     rec, components = appraise(_client(), ledger, config, _summarizer(), args.bid, args.against)
     print(rec.bid)
-    return print_verdict(components, classify(ledger, args.bid, components), rec.golden_provenance, args.strict)
+    return print_verdict(components, classify(ledger, args.bid, components), rec.golden_provenance, args.strict, conf=_conf(rec))
 
 
 def cmd_attest(args) -> int:
@@ -154,7 +221,8 @@ def cmd_attest(args) -> int:
                                                 ProtocolDir.load(args.protocol_dir), args.against)
     print(measurement.bid)
     print(appraisal.bid)
-    return print_verdict(components, classify(ledger, measurement.bid, components), appraisal.golden_provenance, args.strict)
+    return print_verdict(components, classify(ledger, measurement.bid, components), appraisal.golden_provenance, args.strict,
+                         conf=_conf(appraisal))
 
 
 def _report(report, verb: str = "") -> int:
@@ -212,9 +280,9 @@ def build_parser() -> argparse.ArgumentParser:
     def judging(sp) -> None:
         sp.add_argument("--against", metavar="[CHAIN=]REF", action="append",
                         help="a measurement bid or blessing/<bid> in place of a chain's head; bare, the protocol's own chain; "
-                             "<chain>=<ref> for another (repeatable; under an ontology)")
+                             "<chain>=<ref> for another (repeatable; under a specification)")
         sp.add_argument("--strict", action="store_true",
-                        help="under an ontology: exit 0 only when every class held, the protocol and the stack as blessed included")
+                        help="under a specification: exit 0 only when every class held and the protocol conforms")
 
     m = sub.add_parser("measure", help="run a protocol dir's term and publish the bundle")
     m.add_argument("protocol_dir")
@@ -241,7 +309,22 @@ def build_parser() -> argparse.ArgumentParser:
     pm = sub.add_parser("promote", help="run a command that writes, and advance its reference if and only if it exited cleanly")
     pm.add_argument("protocol_dir")
     pm.add_argument("--note")
+    pm.add_argument("--check", metavar="COMMAND", help="the release's own test of the run, before the reference moves: a shell command; "
+                                                       "non-zero keeps the old reference (e.g. the instance file is what this run's reports give)")
     pm.set_defaults(fn=cmd_promote)
+
+    cz = sub.add_parser("concretize", help="write a project's protocol directories from a specification and an instance file")
+    cz.add_argument("--spec", required=True, help="the specification directory")
+    cz.add_argument("--instance", required=True, help="the project's instance file")
+    cz.add_argument("--root", action="append", metavar="NAME=PATH", help="bind a root of the specification (repeatable)")
+    cz.add_argument("--chain", action="append", help="only this chain (repeatable; default: every chain of the project)")
+    cz.add_argument("-o", "--out", required=True, help="where the protocol directories go")
+    cz.set_defaults(fn=cmd_concretize)
+
+    cf = sub.add_parser("conforms", help="check a stored measurement, or a protocol directory, against its template")
+    cf.add_argument("what", help="a measurement bid, or with --instance a protocol directory")
+    cf.add_argument("--instance", help="the instance file to check a protocol directory against")
+    cf.set_defaults(fn=cmd_conforms)
 
     ins = sub.add_parser("in-sync", help="compare what a promote's reference run read with the currently blessed inputs (no CVM run)")
     ins.add_argument("chain", help="promote/<tool>.<command>")

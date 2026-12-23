@@ -1,42 +1,27 @@
-# The isolette's instance file: the project-specific half of the declarations.
-# It instantiates the templates of examples/hamr/ (the specification of a
-# HAMR release) for this project: its components, which concrete things
-# instantiate each kind, and the values the protocol templates leave open.
-#
-# Nobody approves this file. It is what the tool `ledger.derive-instance`
-# will emit from the project's layout (the model files) and from HAMR's
-# codegen and attestation reports (everything else); a code-generation run
-# records it, and it is anchored to that run like any generated file.
-# This copy was produced by a scratch script from the reports of a run with
-# Sireum 4.20260720. DRAFT; nothing reads it yet.
-#
-#   components   c is the id (the thread's own name); the crate name and the
-#                model classifier are carried, not derived
-#   instances    per kind: the instances this project has
-#   uncovered    files HAMR writes once that no kind of the specification covers yet
+# Instance file: what this project has of each kind of the specification.
+# Derived by derive_instance.py from the project's layout and HAMR's reports.
+# Nobody approves it; a code-generation run records it. Do not edit.
 
 schema: project-instance/v0
-project: isolette
-specification: hamr 4.20260720
 parameters:
   project: isolette
   system: Isolette::Isolette_Single_Sensor
   system-file: Isolette.sysml
 components:
-- {c: mri, id-path: thermostat.rt.mri.mri, crate: thermostat_rt_mri_mri, classifier: 'Regulate::Manage_Regulator_Interface_i', rust: true, contract: true}
-- {c: mhs, id-path: thermostat.rt.mhs.mhs, crate: thermostat_rt_mhs_mhs, classifier: 'Regulate::Manage_Heat_Source_i', rust: true, contract: true}
-- {c: mrm, id-path: thermostat.rt.mrm.mrm, crate: thermostat_rt_mrm_mrm, classifier: 'Regulate::Manage_Regulator_Mode_i', rust: true, contract: true}
-- {c: drf, id-path: thermostat.rt.drf.drf, crate: thermostat_rt_drf_drf, classifier: 'Regulate::Detect_Regulator_Failure_i', rust: true, contract: false}
-- {c: mmi, id-path: thermostat.mt.mmi.mmi, crate: thermostat_mt_mmi_mmi, classifier: 'Monitor::Manage_Monitor_Interface_i', rust: true, contract: true}
-- {c: ma, id-path: thermostat.mt.ma.ma, crate: thermostat_mt_ma_ma, classifier: 'Monitor::Manage_Alarm_i', rust: true, contract: true}
-- {c: mmm, id-path: thermostat.mt.mmm.mmm, crate: thermostat_mt_mmm_mmm, classifier: 'Monitor::Manage_Monitor_Mode_i', rust: true, contract: true}
+- {c: heat_controller, id-path: heat_source.cpi.heat_controller, crate: heat_source_cpi_heat_controller, classifier: 'Devices::Heat_Source_i', rust: false,
+  contract: false}
+- {c: oit, id-path: operator_interface.oip.oit, crate: operator_interface_oip_oit, classifier: 'Operator_Interface::Operator_Interface_Thread_i', rust: true,
+  contract: true}
+- {c: thermostat, id-path: temperature_sensor.cpi.thermostat, crate: temperature_sensor_cpi_thermostat, classifier: 'Devices::Temperature_Sensor_i', rust: false,
+  contract: false}
 - {c: dmf, id-path: thermostat.mt.dmf.dmf, crate: thermostat_mt_dmf_dmf, classifier: 'Monitor::Detect_Monitor_Failure_i', rust: true, contract: false}
-- {c: oit, id-path: operator_interface.oip.oit, crate: operator_interface_oip_oit, classifier: 'Operator_Interface::Operator_Interface_Thread_i',
-  rust: true, contract: true}
-- {c: thermostat, id-path: temperature_sensor.cpi.thermostat, crate: temperature_sensor_cpi_thermostat, classifier: 'Devices::Temperature_Sensor_i',
-  rust: false, contract: false}
-- {c: heat_controller, id-path: heat_source.cpi.heat_controller, crate: heat_source_cpi_heat_controller, classifier: 'Devices::Heat_Source_i',
-  rust: false, contract: false}
+- {c: ma, id-path: thermostat.mt.ma.ma, crate: thermostat_mt_ma_ma, classifier: 'Monitor::Manage_Alarm_i', rust: true, contract: true}
+- {c: mmi, id-path: thermostat.mt.mmi.mmi, crate: thermostat_mt_mmi_mmi, classifier: 'Monitor::Manage_Monitor_Interface_i', rust: true, contract: true}
+- {c: mmm, id-path: thermostat.mt.mmm.mmm, crate: thermostat_mt_mmm_mmm, classifier: 'Monitor::Manage_Monitor_Mode_i', rust: true, contract: true}
+- {c: drf, id-path: thermostat.rt.drf.drf, crate: thermostat_rt_drf_drf, classifier: 'Regulate::Detect_Regulator_Failure_i', rust: true, contract: false}
+- {c: mhs, id-path: thermostat.rt.mhs.mhs, crate: thermostat_rt_mhs_mhs, classifier: 'Regulate::Manage_Heat_Source_i', rust: true, contract: true}
+- {c: mri, id-path: thermostat.rt.mri.mri, crate: thermostat_rt_mri_mri, classifier: 'Regulate::Manage_Regulator_Interface_i', rust: true, contract: true}
+- {c: mrm, id-path: thermostat.rt.mrm.mrm, crate: thermostat_rt_mrm_mrm, classifier: 'Regulate::Manage_Regulator_Mode_i', rust: true, contract: true}
 instances:
   SysModel:
   - Abstract_Definitions.sysml
@@ -51,23 +36,13 @@ instances:
   - Regulate.sysml
   - Thermostat.sysml
   SysLib: [hamr-aadl]
-  Tool: [hamr]
+  CodegenReport: true
+  AttestationReport: true
+  Instance: true
   CompContracts:
-    mri:
-      files: [Regulate.sysml]
-      clauses:
-      - initialize:RegulatorStatusIsInitiallyInit
-      - assume:lower_is_not_higher_than_upper
-      - guarantee:lower_is_lower_temp
-    mhs:
-      files: [Regulate.sysml]
-      clauses: ['initialize:initlastCmd', 'initialize:REQ_MHS_1', 'assume:lower_is_lower_temp', 'guarantee:lastCmd']
-    mrm:
-      files: [Regulate.sysml]
-      clauses: ['initialize:REQ_MRM_1', 'guarantee:update_lastRegulatorMode']
-    mmi:
-      files: [GUMBO_Library.sysml, Monitor.sysml]
-      clauses: ['initialize:monitorStatusInitiallyInit', 'assume:Allowed_AlarmTempWstatus_Ranges']
+    oit:
+      files: [GUMBO_Library.sysml, Operator_Interface.sysml]
+      clauses: ['guarantee:Allowed_AlarmTempWStatus_Ranges', 'guarantee:Desired_Temps_Ordered']
     ma:
       files: [GUMBO_Library.sysml, Monitor.sysml]
       clauses:
@@ -75,29 +50,29 @@ instances:
       - assume:Figure_A_7
       - assume:Table_A_12_LowerAlarmTemp
       - assume:Table_A_12_UpperAlarmTemp
+    mmi:
+      files: [GUMBO_Library.sysml, Monitor.sysml]
+      clauses: ['initialize:monitorStatusInitiallyInit', 'assume:Allowed_AlarmTempWstatus_Ranges']
     mmm:
       files: [Monitor.sysml]
       clauses: ['initialize:REQ_MMM_1', 'initialize:update_lastMonitorMode']
-    oit:
-      files: [GUMBO_Library.sysml, Operator_Interface.sysml]
-      clauses: ['guarantee:Allowed_AlarmTempWStatus_Ranges', 'guarantee:Desired_Temps_Ordered']
-  RustImpl:
-    mri:
-      regions: [INITIALIZATION ENSURES, TIME TRIGGERED REQUIRES, TIME TRIGGERED ENSURES, GUMBO METHODS]
     mhs:
-      regions: [STATE VARS, STATE VAR INIT, INITIALIZATION ENSURES, TIME TRIGGERED REQUIRES, TIME TRIGGERED ENSURES]
+      files: [Regulate.sysml]
+      clauses: ['initialize:initlastCmd', 'initialize:REQ_MHS_1', 'assume:lower_is_lower_temp', 'guarantee:lastCmd']
+    mri:
+      files: [Regulate.sysml]
+      clauses:
+      - initialize:RegulatorStatusIsInitiallyInit
+      - assume:lower_is_not_higher_than_upper
+      - guarantee:lower_is_lower_temp
     mrm:
-      regions: [STATE VARS, STATE VAR INIT, INITIALIZATION ENSURES, TIME TRIGGERED ENSURES, GUMBO METHODS]
-    drf:
+      files: [Regulate.sysml]
+      clauses: ['initialize:REQ_MRM_1', 'guarantee:update_lastRegulatorMode']
+  RustImpl:
+    oit:
+      regions: [TIME TRIGGERED ENSURES, GUMBO METHODS]
+    dmf:
       regions: []
-    mmi:
-      regions:
-      - STATE VARS
-      - STATE VAR INIT
-      - INITIALIZATION ENSURES
-      - TIME TRIGGERED REQUIRES
-      - TIME TRIGGERED ENSURES
-      - GUMBO METHODS
     ma:
       regions:
       - STATE VARS
@@ -106,15 +81,27 @@ instances:
       - TIME TRIGGERED REQUIRES
       - TIME TRIGGERED ENSURES
       - GUMBO METHODS
+    mmi:
+      regions:
+      - STATE VARS
+      - STATE VAR INIT
+      - INITIALIZATION ENSURES
+      - TIME TRIGGERED REQUIRES
+      - TIME TRIGGERED ENSURES
+      - GUMBO METHODS
     mmm:
       regions: [STATE VARS, STATE VAR INIT, INITIALIZATION ENSURES, TIME TRIGGERED ENSURES, GUMBO METHODS]
-    dmf:
+    drf:
       regions: []
-    oit:
-      regions: [TIME TRIGGERED ENSURES, GUMBO METHODS]
-  CImpl: [mri, mhs, mrm, drf, mmi, ma, mmm, dmf, oit, thermostat, heat_controller]
-  CompTests: [mri, mhs, mrm, drf, mmi, ma, mmm, dmf, oit]
-  Scaffold: [mri, mhs, mrm, drf, mmi, ma, mmm, dmf, oit]
+    mhs:
+      regions: [STATE VARS, STATE VAR INIT, INITIALIZATION ENSURES, TIME TRIGGERED REQUIRES, TIME TRIGGERED ENSURES]
+    mri:
+      regions: [INITIALIZATION ENSURES, TIME TRIGGERED REQUIRES, TIME TRIGGERED ENSURES, GUMBO METHODS]
+    mrm:
+      regions: [STATE VARS, STATE VAR INIT, INITIALIZATION ENSURES, TIME TRIGGERED ENSURES, GUMBO METHODS]
+  CImpl: [heat_controller, oit, thermostat, dmf, ma, mmi, mmm, drf, mhs, mri, mrm]
+  CompTests: [oit, dmf, ma, mmi, mmm, drf, mhs, mri, mrm]
+  Scaffold: [oit, dmf, ma, mmi, mmm, drf, mhs, mri, mrm]
   Schedule: [microkit, monitor.microkit]
   GenCode:
     system: [microkit.system, monitor.microkit.system]

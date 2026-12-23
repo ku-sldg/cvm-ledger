@@ -5,8 +5,7 @@ DRAFT, revised 2026-12-22. This version follows the decisions taken on
 those decisions is [doc18_reply_notes.md](doc18_reply_notes.md). The drafts it
 describes are `examples/hamr/` (the specification of a HAMR release) and
 `examples/isolette/instance.yaml` (one project). §10 says what of this is
-built: most of it is not, and part of what is built follows the earlier
-version of this document and is replaced here.
+built and what is not.
 
 ## 1. Why
 
@@ -151,9 +150,11 @@ The project-specific half: the list of components, which concrete things
 instantiate each kind and where, and the values a template leaves open
 (`examples/isolette/instance.yaml`).
 
-- **Nobody approves it.** It is derived by a tool, `ledger.derive-instance`,
-  and is itself an artifact (`Instance`, generated), anchored to the run that
-  derived it, so a later edit to it is refused.
+- **Nobody approves it.** It is derived by the release's derive tool
+  (`examples/hamr/tools/derive_instance.py`), and is itself an artifact
+  (`Instance`, generated): a code-generation run records it with what it
+  generated, and a later edit to it is refused like an edit to any generated
+  file.
 - **It has two origins.** Known before any code generation: which model
   files exist, where the libraries and the tool are. That comes from the
   project's layout and must exist before the model can be blessed. Known only
@@ -270,21 +271,25 @@ a later refusal means the subject changed since.
 ## 8. The verdict
 
 Every component of an appraisal has a class: *integrity* (the nonces, the
-signature, the run's own request), *result* (a command's exit), *anchoring*
-(a target against its reference), *recorded*, and the run's own
-configuration. The record reads them apart:
+signature, and the digests of the run's own documents, which only tie the
+archive to the run), *result* (a command's exit), *anchoring* (a target
+against its reference), *stack* (the CVM's and an ASP's own digest against
+the blessed primitive), and *recorded*. All are judged by the CVM. The
+record reads them apart, and adds the one statement that is not the CVM's:
 
 | Field | Values | Meaning |
 |---|---|---|
-| `passed` | true, false | every component held |
 | `result` | `clean`, `failed`, `none` | the commands' own verdicts |
-| `anchored` | true, false | every target, and every view's region, matched its reference |
-| `protocol` | to be settled | whether the run's protocol conforms to its blessed template; from the conformance tool, not from a comparison with a blessed run |
-| `stack` | `blessed`, `unblessed`, `changed` | the CVM's and the ASPs' digests against the blessed primitives |
+| `anchored` | true, false | every target matched its reference |
+| `stack` | `blessed`, `unblessed`, `changed` | every digest matched its primitive; the ones that did not have no blessed primitive; otherwise |
+| `protocol` | `conforms`, `differs`, `unchecked` | the conformance tool's statement (§6), with the differences it found and the bundle whose recorded instance file it used. `unchecked`: no code-generation run has recorded an instance file yet |
+| `passed` | true, false | every component held and the protocol conforms |
 
 A run is *accepted* when its integrity, results and anchoring held, and
 *passed* when everything did. A developer acts on the first; `--strict`, a
-release and `Complete` on the second.
+release and `Complete` on the second. A ledger that receives a record
+derives every field again, the protocol's conformance included, from the
+archived documents and the named instance file.
 
 ## 9. Done, and auditing it
 
@@ -330,33 +335,46 @@ clause granularity.
 On the branch `feature/ontology-appraisal`, tested and run end to end on the
 isolette with the real CVM:
 
-- appraisal through a per-project `artifacts.yaml`, each target's expected
-  value read from the chain its artifact names;
-- the verdict read apart into `result`, `anchored`, `protocol` and `stack`;
-- recording ids, and the guard that confines them;
-- `promote`: a command that writes is run, appraised and advanced if and only
-  if it exited cleanly, the blessing naming the appraisal it rests on; `bless`
-  refuses a promote's run otherwise. Not gated on blessed inputs;
-- `in-sync`: the comparison of what a reference run read with the blessed
-  inputs, printed and not yet recorded;
-- HAMR's two reports recorded as bytes by the promote;
-- a measurement archiving the declarations it ran under.
+- **the specification loader** (`cvm_ledger/spec.py`): kinds, tools and
+  command templates, protocol templates, judgment templates, the stack's
+  primitives; the kind-decides id grammar; the three ways a kind is
+  established, `recorded` among them;
+- **the derive tool** (`examples/hamr/tools/derive_instance.py`): the
+  instance file from the project's layout and HAMR's two reports;
+- **the concretizer** (`cvm_ledger/plan.py`, `cvm-ledger concretize`): a plan
+  per chain, written as a protocol directory. It replaces the hand-written
+  generator, and its output for the well-formedness judgment is identical to
+  that generator's;
+- **the conformance tool** (`cvm_ledger/conformance.py`, `cvm-ledger
+  conforms`): a protocol directory, or the archived documents of a run,
+  against the plan. The plan is the one computation shared with the
+  concretizer; serializing it is the untrusted part, comparing with it the
+  trusted one;
+- **appraisal through the specification**: each target's expected value from
+  the chain its kind names; the stack's digests against `bless/Primitive/…`
+  chains; recorded kinds under recording ids; the verdict of §8, with
+  `protocol` from the conformance tool;
+- **`promote`**: advances when the command exited cleanly and the run
+  conforms, the blessing naming the appraisal it rests on; `--check` runs
+  the release's own test first. Not gated on blessed inputs;
+- **`in-sync`**: the comparison of what a reference run read with the
+  blessed inputs, printed and not yet recorded;
+- a measurement archiving the specification and the root bindings it was
+  concretized with, so that all of the above can be derived again anywhere.
 
-What these decisions replace in it:
+What the tools do not do yet:
 
-| Built | Replaced by |
-|---|---|
-| one per-project file with kinds, components and locations | the specification and the instance file (§2) |
-| the protocol author blesses a measurement of each judgment protocol; `protocol` compares a run with that blessed run | one acceptance per family; conformance to the template, checked by a tool (§6) |
-| developer code declared blessed | recorded (§3.1) |
-| the woven regions as a view of a hashed file | the file as bytes, judged by a region-aware companion (§5) |
-| targets are measured artifacts only | views allowed (§3.4) |
-| `{c}` over one hand-written list, in artifact ids only | families one per kind, over the instance file's lists (§3.4) |
-
-Not built: the tools of §6, the region-aware companions, offline judgments
-including `Complete`, the audit command, the stack's own chains, per-party
-keys. `examples/isolette/artifacts.yaml` and `make_protocols.py` are what the
-running example still reads; they follow the earlier design.
+- **The derive tool runs outside the CVM.** No ASP runs an arbitrary
+  command, so a promote records the instance file that is on disk, and
+  "it is what this run's reports give" is asked by `promote --check`, on the
+  host. An auditor cannot yet repeat that from the bundle alone, although the
+  reports are in it.
+- **Views are not measured.** A view in a `targets` list is left out of the
+  plan, and a family whose targets are views has no protocol. That is the
+  region-aware companion.
+- **A protocol measures each target once**, not again after its commands.
+- Offline judgments other than `in-sync`, including `Complete`; the audit
+  command; per-party keys.
 
 ## 11. Open
 
@@ -393,8 +411,6 @@ running example still reads; they follow the earlier design.
 - **Files no kind covers.** The isolette's instance file lists thirty files
   HAMR writes once that the specification does not place: `logging.rs`, the
   component `mod.rs`, the manifests of shared crates.
-- **Values of the verdict's `protocol` field** once it comes from the
-  conformance tool, and where that tool's result is recorded.
 - **Who blesses a release's specification**, and whether a pipeline party
   advances promotes.
 - **Where region rules are defined.** They are named in `protocols.yaml` and

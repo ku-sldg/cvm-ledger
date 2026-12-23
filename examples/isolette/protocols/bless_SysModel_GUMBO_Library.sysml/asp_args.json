@@ -1,9 +1,0 @@
-{
-  "readfile": {
-    "SysModel/GUMBO_Library.sysml": {
-      "filepath": "/Users/adampetz/Claude_workspace/INSPECTA-models/isolette/sysml/GUMBO_Library.sysml",
-      "env_var": "",
-      "asp_targid": "SysModel/GUMBO_Library.sysml"
-    }
-  }
-}

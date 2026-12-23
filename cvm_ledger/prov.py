@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .appraise import INTEGRITY, attest
 from .common import EvidenceLayoutError, LedgerError
@@ -26,14 +26,16 @@ def prov_view_of(ledger: Ledger, bid: str) -> Optional[ProvView]:
 
 
 def is_promote(rec: BundleRecord) -> bool:
-    return rec.ontology is not None and rec.protocol_id.startswith(PROMOTE)
+    return rec.specification is not None and rec.protocol_id.startswith(PROMOTE)
 
 
 def clean_appraisals(ledger: Ledger, bid: str) -> List[str]:
-    """The appraisals of `bid` in which every command exited cleanly and the
-    nonces and signature held: what a promote's advance rests on."""
+    """The appraisals of `bid` that a promote's advance rests on: every
+    command exited cleanly, the nonces and signature held, and the protocol
+    that ran conforms to its template for the instance file the run recorded."""
     return [a.bid for a in ledger.appraisals_of(bid)
-            if a.verdict is not None and a.verdict.result == "clean" and not any(f.cls == INTEGRITY for f in a.verdict.failing)]
+            if a.verdict is not None and a.verdict.result == "clean" and a.verdict.protocol == "conforms"
+            and not any(f.cls == INTEGRITY for f in a.verdict.failing)]
 
 
 def bless(ledger: Ledger, config: LedgerConfig, bid: str, note: str = "",
@@ -42,8 +44,8 @@ def bless(ledger: Ledger, config: LedgerConfig, bid: str, note: str = "",
     must carry provenance, since later runs are judged against its slots. It
     supersedes the current chain head unless `supersedes` says otherwise; a
     forked chain must be named explicitly. A run of a promote becomes the
-    reference on one condition, that its commands exited cleanly: it must have
-    an appraisal that shows it, and the blessing names it."""
+    reference when its commands exited cleanly and its protocol conforms: it
+    must have an appraisal that shows both, and the blessing names it."""
     rec = ledger.get(bid)
     if rec.role != "measurement":
         raise LedgerError(f"{bid} is an {rec.role} bundle, not a measurement bundle")
@@ -54,7 +56,8 @@ def bless(ledger: Ledger, config: LedgerConfig, bid: str, note: str = "",
         rests_on = clean_appraisals(ledger, bid)
         if not rests_on:
             raise LedgerError(f"{bid} is a run of {rec.protocol_id}: it becomes the reference only when its commands exited "
-                              "cleanly, and no appraisal of it shows that (`cvm-ledger promote` runs, appraises and advances)")
+                              "cleanly and its protocol conforms, and no appraisal of it shows that (`cvm-ledger promote` runs, "
+                              "appraises and advances)")
     if supersedes is None:
         heads = ledger.blessing_heads(rec.protocol_id)
         if len(heads) > 1:
@@ -68,19 +71,32 @@ def bless(ledger: Ledger, config: LedgerConfig, bid: str, note: str = "",
 
 
 def promote(client: CvmClient, ledger: Ledger, config: LedgerConfig, summarizer: Summarizer, protocol: ProtocolDir,
-            note: str = "") -> Tuple[BundleRecord, BundleRecord, List[Component], Optional[BlessingRecord]]:
+            note: str = "", check: Optional[Callable[[], Optional[str]]] = None
+            ) -> Tuple[BundleRecord, BundleRecord, List[Component], Optional[BlessingRecord], str]:
     """Run a command that writes, under the CVM, and advance its reference if
-    and only if it exited cleanly. Mechanical: no party's judgment is in it,
-    and it does not wait for its inputs to be blessed. The appraisal reports
-    whether they were; that is `anchored`, read afterwards, and it decides
-    nothing here."""
-    if protocol.ontology is None or not protocol.protocol_id.startswith(PROMOTE):
-        raise LedgerError(f"{protocol.protocol_id} is not a promote: its chain is not {PROMOTE}<tool>.<command> under an ontology")
+    and only if it exited cleanly and the run conforms: its protocol is the
+    template's instance for the instance file the run itself recorded.
+    Mechanical: no party's judgment is in it, and it does not wait for its
+    inputs to be blessed. The appraisal reports whether they were; that is
+    `anchored`, read afterwards, and it decides nothing here.
+
+    `check` is the release's own test of the run, called once the run is
+    clean and conforming and before the reference moves: it returns a reason
+    not to advance, or None. It is how "the instance file is what this run's
+    reports give" is asked while no tool derives it inside the run. Returns
+    the two records, the components, the blessing or None, and why not."""
+    if protocol.specification is None or not protocol.protocol_id.startswith(PROMOTE):
+        raise LedgerError(f"{protocol.protocol_id} is not a promote: its chain is not {PROMOTE}<tool>.<command> under a specification")
     measurement, appraisal, components = attest(client, ledger, config, summarizer, protocol)
-    blessing = None
-    if appraisal.bid in clean_appraisals(ledger, measurement.bid):
-        blessing = bless(ledger, config, measurement.bid, note=note or "promote: commands exited cleanly")
-    return measurement, appraisal, components, blessing
+    v = appraisal.verdict
+    if appraisal.bid not in clean_appraisals(ledger, measurement.bid):
+        why = "a command did not exit cleanly" if v.result != "clean" else f"the run's protocol does not conform ({v.protocol})"
+        return measurement, appraisal, components, None, why
+    why = check() if check is not None else None
+    if why:
+        return measurement, appraisal, components, None, why
+    blessing = bless(ledger, config, measurement.bid, note=note or "promote: commands exited cleanly, protocol conforms")
+    return measurement, appraisal, components, blessing, ""
 
 
 def show(ledger: Ledger, bid: str) -> Dict[str, Any]:

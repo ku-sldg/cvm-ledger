@@ -1,10 +1,11 @@
 # The isolette example: cvm-ledger in the HAMR workflow
 
-The SysML v2 isolette (INSPECTA-models) attested through an artifact
-ontology. The scenes run on `artifacts.yaml` here, the earlier per-project
-form of the declarations; the current design splits it into the
-per-release specification in `../hamr/` and `instance.yaml`. The design is
-[docs/artifact_ontology.md](../../docs/artifact_ontology.md), and
+The SysML v2 isolette (INSPECTA-models), attested from the specification of
+a HAMR release (`../hamr/`) and this project's instance file. Nothing here
+is written by hand for the isolette: a tool derives the instance file,
+`cvm-ledger concretize` fills the release's templates from it, and
+`cvm-ledger` checks every protocol that runs against its template. The
+design is [docs/artifact_ontology.md](../../docs/artifact_ontology.md), and
 [docs/lifecycle_attestation_summary.md](../../docs/lifecycle_attestation_summary.md)
 is the short version. Everything runs on one machine against a file-backend
 ledger under `ledger/`, with the real CVM, the real ASPs and the real HAMR.
@@ -18,108 +19,123 @@ ledger under `ledger/`, with the real CVM, the real ASPs and the real HAMR.
 
 | File | What it is |
 |---|---|
-| `artifacts.yaml` | the per-project declarations the example runs on: the earlier form, superseded in design |
-| `instance.yaml` | the isolette's instance file under the current design: its components and the instances of each kind of `../hamr/`. A draft nothing reads yet |
-| `../hamr/` | the specification of a HAMR release: kinds, protocol templates, judgment templates, workflow. Drafts nothing reads yet |
-| `make_protocols.py` | writes `protocols/`, one directory per chain; a hand-written stand-in for the compiler |
+| `../hamr/` | the specification: kinds, protocol templates, judgment templates, the stack's primitives, and the derive tool |
+| `instance.yaml` | the isolette's instance file, written by `../hamr/tools/derive_instance.py`: eleven components, nine with Rust code, seven with contracts, 321 generated files. `run.sh` rewrites it: scene 1 from the layout alone, scene 4 from HAMR's reports |
+| `protocols/` | written by `cvm-ledger concretize`; not kept in git |
 | `run.sh` | the scenes |
-| `provenance.py`, `slot.py` | print an appraisal's golden sources; print one slot of a stored bundle |
+| `provenance.py`, `slot.py` | print an appraisal's golden sources or what a reference rests on; print one slot of a stored bundle |
+| `bin/sireum` | the wrapper `run_command_hamr` finds on PATH, so the tool measured is the tool run |
 
-Paths are this machine's: `~/Claude_workspace` (`CVM_WS`), the July 2026
-Sireum in `~/Applications/Sireum` (`ISOLETTE_SIREUM_HOME`; the April build in
-`~/Sireum-dev` cannot parse the model), `~/Claude_workspace/sysml-aadl-libraries`.
-Regenerate the protocols after moving anything.
+Paths are this machine's, given to `concretize` as root bindings:
+`~/Claude_workspace/INSPECTA-models/isolette` (`ISL`), the July 2026 Sireum in
+`~/Applications/Sireum` (`ISOLETTE_SIREUM_HOME`; the April build in
+`~/Sireum-dev` cannot parse the model), and
+`~/Claude_workspace/sysml-aadl-libraries` (`SYSML_LIBS`). The bindings are
+archived with every measurement, so its arguments can be checked later on
+another host.
 
 ## The protocols and their chains
 
-Each directory's `meta.json` gives its chain id and names `artifacts.yaml`.
-A measurement archives the ontology; its appraisal reads every target's
-golden from the chain the ontology names for that artifact.
+Twenty-eight, once code generation has run. Each directory's `meta.json`
+gives its chain id and names the archived specification.
 
-| Chain | Targets | Blessed by |
+| Chain | Targets | Its reference is moved by |
 |---|---|---|
 | `bless/SysModel/<File>.sysml` ×11 | the file, whole bytes | the administrator |
 | `bless/SysLib/hamr-aadl` | the 17 library files | the administrator |
 | `bless/Tool/hamr` | the Sireum jar | the administrator |
-| `promote/hamr.codegen` | the 13 inputs, `hamr.codegen.result` (HAMR runs), then, recorded and not judged, the two HAMR reports as bytes and `GenCode/rest`, `GenCode/system`, `GenCode/data` | nobody: `promote` advances it when HAMR exits 0, and on nothing else |
-| `judge/ModelWellFormed` | the 13 inputs, then `hamr.tipe.result` | the protocol author; the head pins the protocol, never a target |
-| `judge/GenCodeAnchored` | the three sets of generated files | the protocol author |
+| `bless/Primitive/…` ×12 | the CVM, each ASP binary, the evidence tools | the administrator |
+| `promote/hamr.codegen` | the 13 inputs, `hamr.codegen.result` (HAMR runs), then, recorded and not judged: HAMR's two reports and the instance file as bytes, and `GenCode/system`, `GenCode/data`, `GenCode/rest` | nobody: `promote` advances it when HAMR exits 0 and the run conforms |
+| `judge/ModelWellFormed` | the 13 inputs, then `hamr.tipe.result` | nothing: no instance of a judgment is blessed |
+| `judge/GenCodeAnchored` | the three sets of generated files and the instance file | nothing |
 
-Every protocol is one `bseq both_paths` chain under one signature (`lseq`
-between EXTEND/InNone ASPs fails the type check). The `GenCode` file lists
-come from the codegen report's `overwrittenIfExists` paths (321 files).
+Every protocol is one `bseq both_paths` chain under one signature. Before
+the first code generation there are twenty-seven: the instance file lists no
+generated file, so the promote records none and the anchoring judgment has
+nothing to measure.
 
 ## The scenes
 
-1. **The administrator blesses.** `provision` of thirteen `bless/` protocols:
-   thirteen chains, one head each.
-2. **A sanctioned artifact against its own chain.** `attest` passes; a line is
-   appended to `Regulate.sysml` and it fails with
-   `[anchoring] SysModel/Regulate.sysml`; reverted, it passes.
+1. **Set up.** The instance file is derived from the layout alone and the
+   templates are filled in. The administrator provisions twenty-five
+   `bless/` chains: the model, the libraries, the tool, and the stack's
+   binaries.
+2. **A sanctioned artifact against its own chain.** `attest` is accepted; a
+   line is appended to `Regulate.sysml` and it fails with
+   `[anchoring] SysModel/Regulate.sysml`; reverted, it is accepted again.
 3. **A judgment reads thirteen chains.** `attest judge_ModelWellFormed` runs
-   HAMR's type checker and anchors each input to its own `bless/` head. It
-   is `accepted (result clean; anchored; protocol unblessed; stack
-   unblessed)`: the claim holds over sanctioned bytes, and nobody has
-   blessed the protocol that looked. With `--strict` the same run exits 1.
-   The protocol author then blesses a measurement of the protocol
-   (`provision`), and it reads `passed`.
+   HAMR's type checker and anchors each input to its own `bless/` head:
+   `accepted (result clean; anchored; protocol unchecked; stack blessed)`.
+   With `--strict` it exits 1: no code-generation run has recorded an
+   instance file yet, so its arguments have nothing to be checked against.
 4. **A model edit, and code generation that does not wait.** With
    `Regulate.sysml` edited, the judgment fails with exactly
-   `[anchoring] SysModel/Regulate.sysml`: the type checker passed, the file is
-   unsanctioned. A syntax error is then added for one run: `promote` records
-   the run, HAMR exits 1, and the reference is not advanced. With the error
-   removed, `promote` runs HAMR codegen in place under one signature (about
-   15 s) and the reference advances, although the model is not blessed: the
-   verdict reads `accepted (result clean; not anchored …)`. `in-sync` then
-   says so: 12 of 13 inputs are the blessed ones, and names the file.
+   `[anchoring] SysModel/Regulate.sysml`.
+   - *The first promote of a project cannot conform.* Its protocol lists no
+     generated file. HAMR runs and exits cleanly; the reference does not
+     advance. The instance file is derived again, now from that run's
+     reports, and the templates are filled in again.
+   - *A failed run.* A syntax error is added for one run: HAMR exits 1 and
+     the reference does not advance.
+   - *The promote.* The same code generation, recorded in full under one
+     signature. The run conforms to the instance file it recorded, and
+     `--check` confirms that file is what the run's reports give. The
+     reference advances although the model is not blessed:
+     `accepted (result clean; not anchored; protocol conforms; stack blessed)`.
+   - `in-sync` says what that leaves: 12 of 13 inputs are the blessed ones,
+     naming the file.
 5. **The administrator blesses afterwards.** One `provision` of the edited
-   file. `in-sync` now reports 13 of 13 with no second code generation, since
-   the reference run read exactly those bytes, and the well-formedness
-   judgment passes strictly with no act of its own.
-6. **Generated code anchored to the promote head.** The protocol author
-   blesses `judge_GenCodeAnchored`; `attest` passes. A hand edit of a
-   generated header fails with
+   file. `in-sync` reports 13 of 13 with no second code generation, and the
+   well-formedness judgment reads `passed` under `--strict`, with no blessing
+   of its own.
+6. **Generated code anchored to the promote's reference.** `attest
+   judge_GenCodeAnchored --strict` passes. A hand edit of a generated header
+   fails with
    `[anchoring] GenCode/rest: … hash drift: types/include/sb_aadl_types.h`;
    restored, it passes.
-7. **What the ledger holds.** What the promote's reference rests on: the
-   appraisal that shows a clean exit, with `anchored False` at the time. Then,
-   for the two judgments' appraisals, the reading and one line per chain the
-   goldens came from: fourteen blessings for `ModelWellFormed` (its own chain
-   first), two for `GenCodeAnchored`.
+7. **Conformance, and what the ledger holds.** `conforms <bid>` checks a
+   stored run's archived term against its template and the reference run's
+   instance file. A protocol directory with one path changed by hand is
+   told apart before anything runs: `SysModel/Monitor.sysml: argument
+   filepath is not what the instance file gives`. Then what the promote's
+   reference rests on, and for the two judgments one line per chain their
+   goldens came from: eighteen blessings for `ModelWellFormed`, five of them
+   the stack's; four for `GenCodeAnchored`.
 8. **Cleanup.** The edit to `Regulate.sysml` is withdrawn from the working
-   tree. Codegen leaves about 25 tracked files of the models repository
-   rewritten, as a real promote does.
+   tree. Code generation leaves about 25 tracked files of the models
+   repository rewritten, as a real promote does.
 
 ## What the run shows
 
-- One judgment reads goldens from many chains, each named by the ontology,
-  and the appraisal record lists them. No judgment protocol holds a sanction
-  of its own, so a re-blessed model file needs no second act.
-- A verdict separates what the tool found (`result`), whether it was found
-  over sanctioned bytes (`anchored`), and whether the protocol and the
-  binaries that looked were the blessed ones (`protocol`, `stack`). A
-  developer acts on the first two; `--strict` demands all four.
-- A code-generation run becomes the reference for generated code when HAMR
-  exits cleanly, whether or not its inputs were blessed. Whether they were is
-  a comparison made afterwards, so a blessing can follow the run.
+- **Nothing about the isolette is approved except content.** The
+  administrator blesses files and binaries. No protocol, no instance file
+  and no code-generation run is blessed by anyone.
+- **One judgment reads goldens from many chains**, each named by the kind of
+  its target, and the record lists them.
+- **A verdict is read apart**: what the tool found (`result`), whether over
+  sanctioned bytes (`anchored`), whether the binaries were the blessed ones
+  (`stack`), and whether the protocol that ran was the template's instance
+  for this project (`protocol`, from the conformance tool). A developer acts
+  on the first two; `--strict` demands all four.
+- **A code-generation run becomes the reference** when HAMR exits cleanly
+  and the run conforms, whether or not its inputs were blessed. Whether they
+  were is a comparison made afterwards, so a blessing can follow the run.
+- **A stale file list is a nonconforming run.** The promote that was filled
+  in before the reports existed is recorded and is not the reference.
 
 ## What it does not do yet
 
-- **The compiler and the conformance checker.** `make_protocols.py` is
-  hand-written, and nothing checks the directories against
-  `../hamr/judgments.yaml`.
-- **The current design.** The scenes still bless each judgment protocol by a
-  measurement of it; the design now blesses templates once per release and
-  checks each protocol for conformance (docs §10).
+- **The derive tool runs outside the CVM.** The promote records the
+  instance file that is on disk; that it is what the run's reports give is
+  checked on the host, by `promote --check`.
+- **Views and developer-owned code.** Contracts, woven regions and
+  application code are declared in the specification and listed in the
+  instance file. No judgment measures them yet: the alignment and
+  verification families wait on the region-aware companions.
 - **Offline judgments.** `in-sync` computes `CodegenInSync` and prints it; it
   is not yet a record in the ledger. `Complete` is declared and not computed.
-- **The audit of a promote's arguments.** A run whose file lists do not match
-  the instance file it produced should not become the reference; nothing
-  checks that yet, and the lists come from the report already on disk.
-- **The instance file** is not derived or recorded by the promote.
 - **Re-measurement after a command.** The design measures the inputs again
   after the tool has run; these protocols measure them once.
-- **Parties.** Administrator, developer and protocol author are notes on
-  blessings signed with the stack's one demo key.
-- **Views and developer-owned code.** Contracts, woven regions and
-  application code are declared and not measured.
+- **Parties.** The administrator and the pipeline are notes on blessings
+  signed with the stack's one demo key.
+- **`../hamr/workflow.yaml`** is not consulted by any verb.

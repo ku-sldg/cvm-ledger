@@ -14,7 +14,9 @@ from .bundle_dir import Bundle, BundleMeta
 from .ledger_immudb import ImmudbLedger, open_ledger
 from .prov import bless, promote, prov_view_of, show
 from .appraise import accepted, appraise, attest, classify, in_sync, inject_goldens, interpret, publish_appraisal, reference, resolve_goldens, run_appraisal
-from .ontology import Ontology, OntologyError
+from .spec import Instance, SpecError, Specification
+from .plan import Plan, concretize, plan
+from .conformance import Conformance, check_bundle as conformance_of
 from .summarizer import Component, EvidenceTypeMismatch, IllTypedTerm, Summarizer, VerifiedSummarizer, check_evidence_type, check_term_typed
 from .runs import fetch_package, ledger_protocol, measurement_request, measurement_term, publish_measurement, run_measurement
 from .ledger import (

@@ -32,7 +32,7 @@ class ProtocolDir(BaseModel):
     session: dict
     manifest: dict
     asp_args: dict = {}
-    ontology: Optional[str] = None  # text of the artifacts.yaml meta.json names, if any
+    specification: Optional[str] = None  # the archived specification meta.json names, if any
 
     @classmethod
     def load(cls, path: str | Path, protocol_id: Optional[str] = None) -> "ProtocolDir":
@@ -53,11 +53,11 @@ class ProtocolDir(BaseModel):
                 stamped = isinstance(args, dict) and args.get("asp_targid")
                 if stamped and stamped != targ_id:
                     raise ValueError(f"{base}: target '{targ_id}' carries asp_targid '{stamped}'")
-        # meta.json may give the chain id (ids hold slashes, directory names do not) and the ontology
+        # meta.json may give the chain id (ids hold slashes, directory names do not) and the specification
         meta = _read("meta.json", required=False) or {}
-        ontology = (base / meta["ontology"]).read_text() if meta.get("ontology") else None
+        specification = (base / meta["specification"]).read_text() if meta.get("specification") else None
         return cls(protocol_id=protocol_id or meta.get("id") or base.name, path=str(base), term=_read("term.json"),
-                   session=_read("session.json"), manifest=_read("manifest.json"), asp_args=asp_args, ontology=ontology)
+                   session=_read("session.json"), manifest=_read("manifest.json"), asp_args=asp_args, specification=specification)
 
     @property
     def plc(self) -> str:

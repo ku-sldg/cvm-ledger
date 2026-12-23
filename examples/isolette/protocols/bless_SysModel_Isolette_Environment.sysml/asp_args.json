@@ -1,9 +1,0 @@
-{
-  "readfile": {
-    "SysModel/Isolette_Environment.sysml": {
-      "filepath": "/Users/adampetz/Claude_workspace/INSPECTA-models/isolette/sysml/Isolette_Environment.sysml",
-      "env_var": "",
-      "asp_targid": "SysModel/Isolette_Environment.sysml"
-    }
-  }
-}

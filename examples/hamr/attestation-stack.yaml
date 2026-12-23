@@ -3,7 +3,7 @@
 # with cvm-ledger. Blessed as bless/Stack by the administrator, separately
 # from a HAMR release's specification, so a stack upgrade re-blesses this
 # file and nothing else. The verdict's `stack` field compares every bundle's
-# CVM and ASP digests with these. DRAFT; the chains are not provisioned.
+# CVM and ASP digests with these. Read by cvm_ledger/spec.py.
 
 schema: attestation-stack/v0
 stack: cvm-ledger 0.1.0

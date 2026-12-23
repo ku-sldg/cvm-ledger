@@ -13,15 +13,17 @@ Appraisal of a stored measurement bundle against a reference, and `attest`.
 The CVM judges; the verified summarizer reads its verdicts; this module
 records them as one `appraisal` bundle pointing at the bundle it judged.
 
-Where a golden comes from. A measurement taken under an ontology
-(artifacts.yaml, docs/artifact_ontology.md) is judged against several
-chains: each target against the head of the chain its artifact names,
-`bless/<artifact>` or `promote/<tool>.<command>`, and the run's own
-configuration, its documents (`input:*`) and its binaries (`self`,
-`version`, `asp:*`), against the head of the protocol's own chain. A chain
-with no head leaves its targets a golden that cannot match. What a promote
-itself writes is recorded, not judged. Without an ontology there is one
-reference, the protocol's own head, for everything.
+Where a golden comes from. A measurement taken under a specification
+(docs/artifact_ontology.md) is judged against several chains: each target
+against the reference of the chain its artifact names, `bless/<artifact>` or
+`promote/<tool>.<command>`, and the CVM's and ASPs' own digests against the
+blessed primitives of the stack. A chain with no reference leaves its targets
+a golden that cannot match. What is declared recorded, and what a promote
+itself writes, is measured under a recording id and judged against nothing.
+The digests of the run's own documents only tie the archive to the run:
+whether that protocol was an approved one is the conformance tool's
+statement (conformance.py), recorded beside the CVM's verdicts. Without a
+specification there is one reference, the protocol's own head, for everything.
 """
 
 from __future__ import annotations
@@ -51,7 +53,8 @@ from .ledger import (
     rawev_bytes,
     slot_layout,
 )
-from .ontology import Ontology
+from .conformance import check_bundle as conformance_of
+from .spec import Specification
 from .runs import (
     APPR,
     SIG,
@@ -214,14 +217,14 @@ def input_goldens(ledger: Ledger, ref: Optional[BundleRecord], judged: BundleRec
     return {f"input:{which}": d[which] for which in ((*REFERENCE_INPUTS, "evidence") if ref is not None else ("evidence",))}
 
 
-def ontology_of(ledger: Ledger, rec: BundleRecord) -> Optional[Ontology]:
-    """The ontology a measurement was taken under, from its archive; None for one taken without."""
-    if rec.ontology is None:
+def specification_of(ledger: Ledger, rec: BundleRecord) -> Optional[Specification]:
+    """The specification a measurement was taken under, from its archive; None for one taken without."""
+    if rec.specification is None:
         return None
-    text = ledger.blobs.ontology_text(rec)
+    text = ledger.blobs.specification_text(rec)
     if text is None:
-        raise LedgerError(f"the ontology of bundle {rec.bid} is not in this ledger's blob store")
-    return Ontology(text)
+        raise LedgerError(f"the specification of bundle {rec.bid} is not in this ledger's blob store")
+    return Specification.from_archive(text)
 
 
 def is_configuration(name: str) -> bool:
@@ -236,23 +239,24 @@ def _source(key: str) -> str:
 def resolve_goldens(ledger: Ledger, rec: BundleRecord, payload: list, summarizer: Summarizer,
                     against: Against = None) -> Tuple[Dict[str, str], List[GoldenProvenance]]:
     """{name: golden_b64} for the judged events of measurement `rec`, and
-    where each came from. `input:evidence` is in the goldens and not in the
-    provenance: the record adds it as the judged request's own."""
+    where each came from, one entry per reference."""
     over, own = parse_against(against), rec.protocol_id
-    keys = [k for k in goldens_used(inject_goldens(payload[1], {})) if k != PER_RUN_INPUT]
-    onto = ontology_of(ledger, rec)
+    keys = goldens_used(inject_goldens(payload[1], {}))
+    spec = specification_of(ledger, rec)
+    request = lambda names: GoldenProvenance(source="request", ref=f"bundle/{rec.bid}", targets=[k for k in keys if k in names])  # noqa: E731
 
     def own_reference_refused(ref: BundleRecord) -> None:
         if ref.bid == rec.bid:
             raise LedgerError(f"{rec.bid} is its own reference: a package's values are never its expectation")
 
-    if onto is None:
+    if spec is None:
         if set(over) - {OWN}:
-            raise LedgerError("--against <chain>=<ref> applies to a measurement taken under an ontology")
+            raise LedgerError("--against <chain>=<ref> applies to a measurement taken under a specification")
         key, ref = reference(ledger, own, over.get(OWN))
         own_reference_refused(ref)
         goldens = {**goldens_of(ledger, ref), **input_goldens(ledger, ref, rec, summarizer)}
-        return goldens, [GoldenProvenance(source=_source(key), ref=key, targets=keys)]
+        return goldens, [GoldenProvenance(source=_source(key), ref=key, targets=[k for k in keys if k != PER_RUN_INPUT]),
+                         request([PER_RUN_INPUT])]
 
     refs: Dict[str, Optional[Tuple[str, BundleRecord]]] = {}
     slots: Dict[str, Dict[str, str]] = {}
@@ -262,50 +266,53 @@ def resolve_goldens(ledger: Ledger, rec: BundleRecord, payload: list, summarizer
             refs[chain] = head_reference(ledger, chain, over.get(chain, over.get(OWN) if chain == own else None))
             slots[chain] = {}
             if refs[chain] is not None:
-                ref = refs[chain][1]
-                own_reference_refused(ref)
-                slots[chain] = goldens_of(ledger, ref)
-                if chain == own:
-                    slots[chain].update(input_goldens(ledger, ref, rec, summarizer))
+                own_reference_refused(refs[chain][1])
+                slots[chain] = goldens_of(ledger, refs[chain][1])
         return slots[chain]
 
-    goldens: Dict[str, str] = {}
+    # the run's own documents: these goldens tie the archive to the run, and judge nothing about the protocol
+    goldens: Dict[str, str] = dict(input_goldens(ledger, rec, rec, summarizer))
     used: Dict[str, List[str]] = {}
-    missing: Dict[str, List[str]] = {}
+    missing: Dict[Optional[str], List[str]] = {}
     live: List[str] = []
     recorded: List[str] = []
     for k in keys:
-        if not is_configuration(k) and onto.is_result(k):
+        if k in goldens:
+            continue
+        if is_configuration(k):  # the CVM's and an ASP's own digest: against the blessed primitive
+            primitive = spec.stack_target(k)
+            chain = f"bless/{primitive}" if primitive else None
+            value = consult(chain).get("version" if k == "version" else primitive) if chain else None
+        elif spec.is_result(k):
             live.append(k)
             continue
-        if not is_configuration(k) and onto.recorded_in(own, k):
+        elif spec.recorded_in(own, k):
             recorded.append(k)
             continue
-        chain = own if is_configuration(k) else onto.chain_of(k)
-        value = consult(chain).get(k)
+        else:
+            chain = spec.chain_of(k)
+            value = consult(chain).get(k)
         if value is None:
             missing.setdefault(chain, []).append(k)
         else:
             goldens[k] = value
             used.setdefault(chain, []).append(k)
-    goldens.update(input_goldens(ledger, None, rec, summarizer))
     unread = sorted(c or "(own chain)" for c in over if (own if c == OWN else c) not in refs)
     if unread:
         raise LedgerError(f"--against names {', '.join(unread)}, which no target of this bundle is judged against")
-    order = sorted(set(used) | set(missing), key=lambda c: (c != own, c))  # the configuration's reference first
-    provenance = [GoldenProvenance(source=_source(refs[c][0]), ref=refs[c][0], chain=c, targets=used[c]) for c in order if c in used]
-    provenance += [GoldenProvenance(source="missing", chain=c, targets=missing[c]) for c in order if c in missing]
+    provenance = [GoldenProvenance(source=_source(refs[c][0]), ref=refs[c][0], chain=c, targets=used[c]) for c in sorted(used)]
+    provenance += [GoldenProvenance(source="missing", chain=c, targets=missing[c]) for c in sorted(missing, key=str)]
     if live:
         provenance.append(GoldenProvenance(source="live", targets=live))
     if recorded:
         provenance.append(GoldenProvenance(source="recorded", chain=own, targets=recorded))
-    return goldens, provenance
+    return goldens, provenance + [request(set(goldens) - {t for g in provenance for t in g.targets})]
 
 
 def configuration_reference(provenance: List[GoldenProvenance]) -> Optional[str]:
     """The bid of the bundle whose archived documents gave the `input:*` goldens, or None."""
     for g in provenance:
-        if g.ref and "input:term" in g.targets:
+        if g.ref and g.source != "request" and "input:term" in g.targets:
             return g.ref.split("/", 1)[1]
     return None
 
@@ -456,42 +463,40 @@ def in_sync(ledger: Ledger, chain: str) -> List[Tuple[str, str, Optional[str], b
     if head is None:
         raise LedgerError(f"{chain} has no reference run")
     rec = ledger.get(head.bundle_bid)
-    onto = ontology_of(ledger, rec)
-    if onto is None:
-        raise LedgerError(f"the reference run of {chain} was taken without an ontology")
+    spec = specification_of(ledger, rec)
+    if spec is None:
+        raise LedgerError(f"the reference run of {chain} was taken without a specification")
     out = []
     for target, value in sorted(goldens_of(ledger, rec).items()):
-        if is_configuration(target) or onto.is_result(target) or onto.recorded_in(chain, target):
+        if is_configuration(target) or spec.is_result(target) or spec.recorded_in(chain, target):
             continue
-        its_chain = onto.chain_of(target)
+        its_chain = spec.chain_of(target)
         ref = head_reference(ledger, its_chain)
         out.append((target, its_chain, ref[1].bid if ref else None,
                     ref is not None and goldens_of(ledger, ref[1]).get(target) == value))
     return out
 
 
-# ── reading the verdicts under an ontology ───────────────────────────────────
+# ── reading the verdicts under a specification ───────────────────────────────
 
-INTEGRITY, RESULT, ANCHORING, PROTOCOL, STACK, RECORDED = "integrity", "result", "anchoring", "protocol", "stack", "recorded"
-ACCEPTED_ON = (INTEGRITY, RESULT, ANCHORING)  # what a run is accepted on; `passed` is every class
-ADVANCES_ON = (INTEGRITY, RESULT)  # what a promote becomes the reference on: its commands exited cleanly, nothing else
-PROTOCOL_SLOTS = tuple(f"input:{w}" for w in REFERENCE_INPUTS)
+INTEGRITY, RESULT, ANCHORING, STACK, RECORDED = "integrity", "result", "anchoring", "stack", "recorded"
+ACCEPTED_ON = (INTEGRITY, RESULT, ANCHORING)  # what a run is accepted on; `passed` is every class and a conforming protocol
+ADVANCES_ON = (INTEGRITY, RESULT)  # what a promote becomes the reference on, with conformance: its commands exited cleanly
 
 
-def component_class(c: Component, onto: Ontology, own: str) -> str:
-    """integrity: the nonces, the signature, the run's own request evidence.
-    result: a command's exit, judged live. anchoring: a target against the
-    head of its chain. protocol: the run's term, session and manifest against
-    the head of the protocol's own chain. stack: the CVM and ASP binaries
-    against the same head. recorded: what a promote wrote, under the
-    always-pass companion."""
-    if c.appr_asp == CHECK_NONCE_ASP or c.target_asp in SIG_ASPS or not c.targ_id or c.targ_id == PER_RUN_INPUT:
+def component_class(c: Component, spec: Specification, own: str) -> str:
+    """integrity: the nonces, the signature, the digests of the run's own
+    documents. result: a command's exit, judged live. anchoring: a target
+    against the reference of its chain. stack: the CVM's and the ASPs'
+    digests against the blessed primitives. recorded: what is measured under
+    the always-pass companion because the specification says so."""
+    if c.appr_asp == CHECK_NONCE_ASP or c.target_asp in SIG_ASPS or not c.targ_id:
         return INTEGRITY
     if is_prov_asp(c.target_asp):
-        return PROTOCOL if c.targ_id in PROTOCOL_SLOTS else STACK
-    if onto.is_result(c.targ_id):
+        return INTEGRITY if c.targ_id.startswith("input:") else STACK
+    if spec.is_result(c.targ_id):
         return RESULT
-    return RECORDED if c.appr_asp == RECORDING_APPR and onto.recorded_in(own, c.targ_id) else ANCHORING
+    return RECORDED if c.appr_asp == RECORDING_APPR and spec.recorded_in(own, c.targ_id) else ANCHORING
 
 
 def held(c: Component, k: str) -> bool:
@@ -500,33 +505,34 @@ def held(c: Component, k: str) -> bool:
 
 
 def reading(components: List[Component], classes: List[str], provenance: List[GoldenProvenance]) -> Dict[str, Any]:
-    """The verdict's fields under an ontology. `protocol` and `stack` are
-    `unblessed` when the protocol's own chain has no head, `blessed` when
-    every slot of the class matched it, `changed` otherwise."""
+    """What the components say, class by class. `stack` is `blessed` when
+    every digest matched its primitive, `unblessed` when the ones that did
+    not have no blessed primitive to match, `changed` otherwise."""
     of = lambda k: [c for c, kk in zip(components, classes) if kk == k]  # noqa: E731
     ok = lambda k: all(held(c, k) for c in of(k))  # noqa: E731
-    own_head = configuration_reference(provenance) is not None
-    tri = lambda k: "unblessed" if not own_head else ("blessed" if ok(k) else "changed")  # noqa: E731
-    return {"passed": bool(components) and all(held(c, k) for c, k in zip(components, classes)),
+    no_reference = {t for g in provenance if g.source == "missing" for t in g.targets}
+    stack = "blessed" if ok(STACK) else "unblessed" if all(c.targ_id in no_reference for c in of(STACK) if not c.passed) else "changed"
+    return {"components_held": bool(components) and all(held(c, k) for c, k in zip(components, classes)),
             "result": "none" if not of(RESULT) else ("clean" if ok(RESULT) else "failed"),
-            "anchored": ok(ANCHORING), "protocol": tri(PROTOCOL), "stack": tri(STACK)}
+            "anchored": ok(ANCHORING), "stack": stack}
 
 
 def classify(ledger: Ledger, judged_bid: str, components: List[Component]) -> Optional[List[str]]:
-    """The class of each component, or None for a measurement taken without an ontology."""
+    """The class of each component, or None for a measurement taken without a specification."""
     judged = ledger.get(judged_bid)
-    onto = ontology_of(ledger, judged)
-    return None if onto is None else [component_class(c, onto, judged.protocol_id) for c in components]
+    spec = specification_of(ledger, judged)
+    return None if spec is None else [component_class(c, spec, judged.protocol_id) for c in components]
 
 
 def accepted(components: List[Component], classes: Optional[List[str]] = None, strict: bool = False,
-             on: Tuple[str, ...] = ACCEPTED_ON) -> bool:
-    """What a caller acts on. Without an ontology, every component. With
+             on: Tuple[str, ...] = ACCEPTED_ON, conforms: bool = True) -> bool:
+    """What a caller acts on. Without a specification, every component. With
     one: the classes of `on`, by default integrity, results and anchoring;
-    `strict`, every class, which is the verdict's `passed`."""
+    `strict`, every class and a conforming protocol, which is the verdict's
+    `passed`."""
     if classes is None:
         return overall(components)
-    return bool(components) and all(held(c, k) for c, k in zip(components, classes) if strict or k in on)
+    return bool(components) and all(held(c, k) for c, k in zip(components, classes) if strict or k in on) and (conforms or not strict)
 
 
 # ── the acts ─────────────────────────────────────────────────────────────────
@@ -570,12 +576,12 @@ def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger
     if judged.role != "measurement":
         raise LedgerError(f"{meta.judged} is not a measurement bundle")
     for g in meta.against:
-        if g.source == "request":
-            raise LedgerError("an appraisal bundle's provenance does not name the request: the record adds it")
+        if g.source == "request" and g.ref != f"bundle/{judged.bid}":
+            raise LedgerError("an appraisal's request goldens are those of the bundle it judged")
         if g.ref and not ledger.exists(g.ref):
             raise LedgerError(f"reference {g.ref} is not in the ledger")
     evidence = bundle.request["EVIDENCE"]
-    if {t for g in meta.against for t in g.targets} != set(goldens_used(evidence[1])) - {PER_RUN_INPUT}:
+    if {t for g in meta.against for t in g.targets} != set(goldens_used(evidence[1])):
         raise LedgerError("the bundle's golden provenance does not cover the goldens its request carries")
     desc = describe(bundle, summarizer)
     try:
@@ -583,9 +589,15 @@ def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger
     except EvidenceLayoutError as e:
         raise LedgerError(f"appraisal package not describable: {e}") from e
     check_appraisal_inputs(evidence, bundle.session, judged, bytes.fromhex(desc.bid), binding)
-    onto = ontology_of(ledger, judged)
-    classes = [component_class(c, onto, judged.protocol_id) for c in components] if onto is not None else [""] * len(components)
-    read = reading(components, classes, meta.against) if onto is not None else {"passed": overall(components)}
+    spec = specification_of(ledger, judged)
+    classes = [component_class(c, spec, judged.protocol_id) for c in components] if spec is not None else [""] * len(components)
+    read = {"passed": overall(components)}
+    if spec is not None:
+        conf = conformance_of(ledger, judged)
+        r = reading(components, classes, meta.against)
+        read = {"passed": r["components_held"] and conf.status == "conforms", "result": r["result"], "anchored": r["anchored"],
+                "stack": r["stack"], "protocol": conf.status, "protocol_differences": conf.differences,
+                "protocol_instance": conf.instance_from}
     comp_json = canonical_json([c.model_dump(mode="json") for c in components])
     verdict = Verdict(**read, components_total=len(components),
                       failing=[FailingComponent(targ_id=c.targ_id, appr_asp=c.appr_asp, reason=c.reason, cls=k)
@@ -596,8 +608,8 @@ def appraisal_record(bundle: Bundle, components: List[Component], ledger: Ledger
         response_sha256=desc.response_sha256, blob=archive_response(bundle.response, ledger.blobs),
         rawev_count=desc.rawev_count, rawev_sha256=desc.rawev_sha256, signature=desc.signature,
         inputs=[InputRef(bid=meta.judged, binding_hash=binding)], verdict=verdict,
-        golden_provenance=[*meta.against, GoldenProvenance(source="request", ref=f"bundle/{judged.bid}", targets=[PER_RUN_INPUT])],
-        request=request_files(bundle.request, bundle.manifest, ledger.blobs), ontology=judged.ontology, **record_env(config))
+        golden_provenance=list(meta.against),
+        request=request_files(bundle.request, bundle.manifest, ledger.blobs), specification=judged.specification, **record_env(config))
 
 
 def publish_appraisal(bundle: Bundle, ledger: Ledger, config: LedgerConfig, summarizer: Summarizer

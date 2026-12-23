@@ -1,9 +1,0 @@
-{
-  "readfile": {
-    "SysModel/Devices.sysml": {
-      "filepath": "/Users/adampetz/Claude_workspace/INSPECTA-models/isolette/sysml/Devices.sysml",
-      "env_var": "",
-      "asp_targid": "SysModel/Devices.sysml"
-    }
-  }
-}

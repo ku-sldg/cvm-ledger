@@ -5,7 +5,7 @@
 # A requirement may relax how its judgment is read:
 #   anchored: false     the targets need not match their references
 #   conforming: false   the protocol need not have been checked against its template
-# DRAFT; nothing reads this file yet.
+# DRAFT; no verb reads this file yet.
 
 schema: workflow/v0
 release: hamr 4.20260720
@@ -31,7 +31,7 @@ acts:
 
   promote-codegen:
     by: pipeline                       # mechanical; proposed that the pipeline is its own party
-    does: run hamr.codegen and ledger.derive-instance under the CVM; the reference advances if and only if each exited cleanly
+    does: run hamr.codegen under the CVM and record what it wrote; the reference advances if and only if HAMR exited cleanly and the run conforms
     requires: []                       # not gated on blessed inputs, nor on ModelWellFormed; both are still measured and reported
 
   implement-component:

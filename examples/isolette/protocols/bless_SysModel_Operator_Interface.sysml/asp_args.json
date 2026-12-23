@@ -1,9 +1,0 @@
-{
-  "readfile": {
-    "SysModel/Operator_Interface.sysml": {
-      "filepath": "/Users/adampetz/Claude_workspace/INSPECTA-models/isolette/sysml/Operator_Interface.sysml",
-      "env_var": "",
-      "asp_targid": "SysModel/Operator_Interface.sysml"
-    }
-  }
-}

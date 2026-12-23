@@ -378,6 +378,60 @@ is a contract's use of the GUMBO library part of the contract for alignment.
   file (decision 16) and the instance file itself; both need the tools of
   step 4. The pipeline party is a note on the blessing, not a key.
 
+## Step 4 of the update, as built (2026-12-22); step 3 folded in
+
+- **`cvm_ledger/spec.py`**: reads `examples/hamr/` (artifacts, protocols,
+  judgments, the stack file) and an instance file. Kinds with `recorded`
+  (step 3), views, the kind-decides id grammar, command and judgment
+  families. The per-project `artifacts.yaml`, `cvm_ledger/ontology.py` and
+  `make_protocols.py` are gone.
+- **`examples/hamr/tools/derive_instance.py`** (T1): the instance file from
+  the layout and HAMR's two reports; `--layout-only` before any code
+  generation; `--check` compares a fresh derivation with a file.
+- **`cvm_ledger/plan.py`, `cvm-ledger concretize`** (T2): one plan per chain
+  from the templates and the instance file, serialized as a protocol
+  directory. Its output for `judge/ModelWellFormed` equals the hand-written
+  generator's, byte for byte in args, session and manifest.
+- **`cvm_ledger/conformance.py`, `cvm-ledger conforms`** (C): a protocol
+  directory, or a stored run's archived term, session and manifest, against
+  the plan. Shape and arguments, as decision 5 and decision 16 say. The
+  instance file used is the one a code-generation run recorded: that run's
+  own for the promote, the reference run's for everything else.
+- **The verdict**: `protocol` is now `conforms | differs | unchecked`, the
+  conformance tool's statement, with its differences and the bundle whose
+  instance file it used. It is not derived from CVM components. `passed` =
+  every component held and the protocol conforms. The `input:*` digests are
+  judged against the run's own archive and are class `integrity`. No
+  judgment protocol has a blessed chain (decision 3).
+- **`stack`** is judged against `bless/Primitive/…` chains, one per binary.
+  Verified on this machine: the CVM's `self` and `asp:<id>` slots equal a
+  plain SHA-256 of the binaries, so `hashfile` over them makes the heads.
+- **`promote`** advances on a clean exit AND a conforming run; `--check
+  <command>` is the release's own test before the reference moves.
+- **Decision 16 in practice**: the first promote of a project cannot conform
+  (its protocol lists no generated file); the pipeline derives the instance
+  file from that run's reports, concretizes again and reruns. The same
+  happens whenever the architecture changes. Tested with a synthetic CVM
+  and run on the isolette.
+- **A measurement archives** the specification files and the root bindings
+  it was concretized with, as one JSON blob, in place of the per-project
+  file.
+
+Departures and limits, for Adam to know:
+
+- **The derive tool runs outside the CVM**, not as a command inside the
+  promote as the step 1 draft had it (`ledger.derive-instance` is removed
+  from `artifacts.yaml`; `Instance` is written by `hamr.codegen`). No ASP
+  runs an arbitrary command. So "the recorded instance file is what this
+  run's reports give" is checked on the host by `promote --check`, and is
+  not yet repeatable from the bundle alone, although both reports are in it.
+- **Views are left out of plans.** A judgment whose targets are views
+  (`GumboVerusConsistent`) has `protocol: null`; `VerusVerified` too, since
+  there is no Verus run here.
+- **The term templates measure each target once**; the "again after the
+  commands" part needs a term to carry a target twice.
+- **`workflow.yaml` is read by nothing.**
+
 ## Not yet decided
 
 Nothing from John's document. The walk-through covered §8.6 Q1–Q5 and gaps

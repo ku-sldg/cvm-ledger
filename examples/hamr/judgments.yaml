@@ -16,7 +16,7 @@
 #   premises  what the evidence relies on; `discharged-by` names the protocol
 #             component that establishes one, or none while it is informal.
 #
-# Design: docs/artifact_ontology.md. DRAFT; nothing reads this file yet.
+# Design: docs/artifact_ontology.md. Read by cvm_ledger/spec.py.
 
 schema: judgment-templates/v0
 release: hamr 4.20260720
@@ -47,7 +47,7 @@ judgments:
     claim: the generated code on disk is what the last clean code-generation run produced
     evidence:
       targets:  [GenCode, Instance]                    # the reports are recorded once, by the promote, and not measured again
-      requires: [promote/hamr.codegen, promote/ledger.derive-instance]
+      requires: [promote/hamr.codegen]
       protocol: judge/GenCodeAnchored
     premises:
       reference-is-a-clean-run:
@@ -101,7 +101,7 @@ judgments:
   Complete:
     claim: the ledger closes the argument this release's templates lay out for the project; every obligation is met against one snapshot of the current references
     evidence:
-      requires: [bless/Specification, bless/Stack, promote/hamr.codegen, promote/ledger.derive-instance]
+      requires: [bless/Specification, bless/Stack, promote/hamr.codegen]
       obligations:                                      # built-in; instances come from the instance file at the reference run
         - artifact-has-reference                        # every blessed artifact has a head signed by its declared party; every generated one a slot in its reference run; none for a recorded one
         - reference-run-is-clean                        # each promote's reference rests on a clean result

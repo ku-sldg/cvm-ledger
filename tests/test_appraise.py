@@ -261,7 +261,7 @@ def test_appraisal_bundle_dir_round_trips_through_publish(proto, config, ledger,
     client = SynthClient(TARGETS, drift={"b_targ"})
     r2 = publish_measurement(run_measurement(client, proto, FakeSummarizer()), ledger, config, FakeSummarizer())
     bundle = run_appraisal(client, ledger, r2.bid, summ, against=r1.bid)
-    assert bundle.meta.role == "appraisal" and bundle.meta.judged == r2.bid and [g.ref for g in bundle.meta.against] == [f"bundle/{r1.bid}"]
+    assert bundle.meta.role == "appraisal" and bundle.meta.judged == r2.bid and [g.ref for g in bundle.meta.against] == [f"bundle/{r1.bid}", f"bundle/{r2.bid}"]
     components = interpret(bundle, summ)
     assert [c.targ_id for c in components if not c.passed] == ["b_targ"]
     assert len(ledger) == 3  # nothing published yet
@@ -275,7 +275,7 @@ def test_appraisal_bundle_dir_round_trips_through_publish(proto, config, ledger,
     meta = json.loads((tmp_path / "ad" / "bundle.json").read_text())
     meta["judged"] = r1.bid
     (tmp_path / "ad" / "bundle.json").write_text(json.dumps(meta))
-    with pytest.raises(LedgerError, match="not the bytes of the judged bundle"):
+    with pytest.raises(LedgerError, match="request goldens are those of the bundle it judged"):
         publish_appraisal(Bundle.load(tmp_path / "ad"), ledger, config, summ)
     meta["judged"], real = r2.bid, meta["against"][0]["ref"]
     meta["against"][0]["ref"] = "bundle/" + "0" * 64

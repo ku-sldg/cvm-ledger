@@ -19,8 +19,10 @@ cvm-ledger measure   <protocol-dir> [--no-publish [-o <bundle-dir>]]
 cvm-ledger publish   <bundle-dir>
 cvm-ledger bless     <bid> [--note ...] [--supersedes <bid>...]
 cvm-ledger provision <protocol-dir> [--note ...]
-cvm-ledger promote   <protocol-dir> [--note ...]
+cvm-ledger promote   <protocol-dir> [--note ...] [--check <command>]
 cvm-ledger in-sync   <promote-chain>
+cvm-ledger concretize --spec <dir> --instance <file> [--root <name>=<path>]... -o <dir>
+cvm-ledger conforms  <bid> | <protocol-dir> --instance <file>
 cvm-ledger appraise  <bid> [--against [<chain>=]<bid>|blessing/<bid>]... [--strict] [--no-publish [-o <bundle-dir>]]
 cvm-ledger attest    <protocol-dir> [--against ...]... [--strict]
 cvm-ledger show      <bid>
@@ -29,23 +31,27 @@ cvm-ledger pull      <ledger> [--protocol <id>...] [--no-backup]
 cvm-ledger backup
 ```
 
-**Appraisal under an ontology.** A protocol directory whose `meta.json`
-names an `artifacts.yaml` (docs/artifact_ontology.md) is measured under it,
-and the measurement archives it. Its appraisal then reads each target's
-golden from the head of the chain the ontology names for that artifact,
-`bless/<artifact>` or `promote/<tool>.<command>`, and the run's own
-configuration from the head of the protocol's own chain. Components fall
-into classes, and the record reads them apart: `result` (the tool's own
-verdict), `anchored` (every target matched its head), `protocol` and `stack`
-(the run's documents and its binaries: `blessed`, `unblessed` or `changed`
-against that head). A run is *accepted* when its integrity, results and
-anchoring held, and *passed* when every class did; the exit code follows
-the first, or the second with `--strict`. What a promote itself writes is
-measured under a recording id and judged against nothing. `promote` runs a
-command that writes and advances its reference if and only if the command
-exited cleanly: it does not wait for its inputs to be blessed, and `in-sync`
-compares afterwards what the reference run read with the blessed inputs.
-Without an ontology, one reference supplies everything, as before.
+**Under a specification.** A release's specification (docs/artifact_ontology.md,
+`examples/hamr/`) declares kinds of artifact, protocol templates and judgment
+templates, and names no project; a project supplies an instance file.
+`concretize` fills the templates from the instance file and writes the
+protocol directories. A measurement of such a protocol archives the
+specification, and its appraisal reads each target's golden from the chain
+its kind names, `bless/<artifact>` or `promote/<tool>.<command>`; a kind
+declared recorded, and what a promote itself writes, is measured under a
+recording id and judged against nothing. The record reads the verdict
+apart: `result` (the tool's own verdict), `anchored` (every target matched
+its reference), `stack` (the CVM's and ASPs' digests against the blessed
+primitives), and `protocol`, which is not the CVM's verdict but the
+conformance tool's: whether the term that ran is the template's instance for
+the instance file a code-generation run recorded. A run is *accepted* when
+its integrity, results and anchoring held, and *passed* when everything did
+and the protocol conforms; the exit code follows the first, or the second
+with `--strict`. `promote` runs a command that writes and advances its
+reference if and only if the command exited cleanly and the run conforms;
+it does not wait for its inputs to be blessed, and `in-sync` compares
+afterwards what the reference run read with the blessed inputs. Without a
+specification, one reference supplies everything, as before.
 `examples/isolette` runs this end to end.
 
 A ledger is named by a locator: a directory (file backend), `immudb://user@host:port/db`,

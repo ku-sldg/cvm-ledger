@@ -11,12 +11,14 @@ installation of it. They name no project. The design is
 | `judgments.yaml` | judgment templates, one per family |
 | `workflow.yaml` | the acts of the process and the judgments each requires |
 | `attestation-stack.yaml` | the CVM and ASPs as artifacts; blessed separately, per stack release |
+| `tools/derive_instance.py` | the tool of this release that derives a project's instance file from its layout and HAMR's reports |
 
-A project supplies only its instance file, which a tool derives:
+**Status.** `cvm_ledger/spec.py` reads the first three files and the stack
+file; `cvm-ledger concretize` writes a project's protocol directories from
+them and an instance file; `cvm-ledger conforms` checks a protocol against
+them. `workflow.yaml` is not read by anything yet. The region-aware
+companions `protocols.yaml` names are not built, so the kinds that are views
+are declared and not measured.
+
+A project supplies only its instance file:
 [../isolette/instance.yaml](../isolette/instance.yaml) is the isolette's.
-
-**Status.** Drafts. Nothing reads these files yet: the tools that derive an
-instance file, concretize the templates and check conformance are not built,
-and neither are the region-aware companions `protocols.yaml` names. The
-running isolette example still uses the earlier per-project
-`examples/isolette/artifacts.yaml`.

@@ -4,8 +4,8 @@
 # artifacts.yaml, is what is blessed per release. A concretizing tool fills
 # the arguments from a project's instance file; a conformance tool checks
 # every concrete protocol against these templates (docs §6).
-# DRAFT; nothing reads this file yet. Entries marked `to build` name ASPs
-# that do not exist.
+# Read by cvm_ledger/spec.py: `measure`, `always-pass`, `run` and `terms`.
+# Entries marked `to build` name ASPs that do not exist.
 
 schema: protocol-templates/v0
 release: hamr 4.20260720
@@ -41,15 +41,19 @@ run:
   hamr:   {asp: run_command_hamr,  companion: run_command_hamr_appr}     # live: exit 0
   verus:  {asp: run_command_cargo, companion: run_command_cargo_appr}    # to confirm for `make verus`
 
-# The term of each kind of chain. One bseq both_paths chain, signed once;
-# the ledger wraps it with the nonce, the provenance block and the signature.
+# The term of each kind of chain: what is measured, in this order, as one
+# bseq both_paths chain signed once (the ledger adds the nonce, the
+# provenance block and the signature).
+#   artifact  the one artifact of a bless/ chain
+#   tool      the Tool/ artifact of each command
+#   reads, writes, targets   as the command or the judgment declares them
+#   commands  each command run; its result is judged live
 terms:
-  bless/<artifact>:
-    [measure the artifact]
-  promote/<tool>.<command>:
-    [measure Tool/<tool>, measure each read, run the command, record each write]
-  judge/<judgment>:
-    [measure each target, run each command in order, measure each target again]
+  bless:   [artifact]
+  promote: [reads, tool, commands, writes]
+  judge:   [targets, commands]
+# To add once a term may carry a target twice: measuring the reads and the
+# targets again after the commands.
 
 # What each target of a concrete protocol is, by how its artifact is declared.
 targets:

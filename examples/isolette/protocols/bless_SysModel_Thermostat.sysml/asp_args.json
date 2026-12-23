@@ -1,9 +1,0 @@
-{
-  "readfile": {
-    "SysModel/Thermostat.sysml": {
-      "filepath": "/Users/adampetz/Claude_workspace/INSPECTA-models/isolette/sysml/Thermostat.sysml",
-      "env_var": "",
-      "asp_targid": "SysModel/Thermostat.sysml"
-    }
-  }
-}
