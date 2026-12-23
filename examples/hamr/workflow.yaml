@@ -1,0 +1,59 @@
+# The acts of the HAMR process for a release: who performs each and which
+# judgments must hold first. The actor's own tool checks the requirements at
+# the moment of acting; the ledger is a store, read afterwards to audit them.
+# `requires` refuses the act; `advised` is worth running and refuses nothing.
+# A requirement may relax how its judgment is read:
+#   anchored: false     the targets need not match their references
+#   conforming: false   the protocol need not have been checked against its template
+# DRAFT; nothing reads this file yet.
+
+schema: workflow/v0
+release: hamr 4.20260720
+judgments: judgments.yaml
+
+acts:
+
+  bless-specification:
+    by: null                           # the party that approves a release's specification is not named yet
+    does: bless artifacts.yaml, protocols.yaml, judgments.yaml and this file as bless/Specification, once per HAMR release
+
+  edit-model:
+    by: developer
+    does: change files under the model directory
+    advised:
+      - {judgment: ModelWellFormed, anchored: false}
+
+  bless-model:
+    by: administrator
+    does: re-bless bless/SysModel/<file> after review; the one human approval when the model changes
+    requires:
+      - {judgment: ModelWellFormed, anchored: false}   # to confirm: whether a model must type-check before it is blessed
+
+  promote-codegen:
+    by: pipeline                       # mechanical; proposed that the pipeline is its own party
+    does: run hamr.codegen and ledger.derive-instance under the CVM; the reference advances if and only if each exited cleanly
+    requires: []                       # not gated on blessed inputs, nor on ModelWellFormed; both are still measured and reported
+
+  implement-component:
+    by: developer
+    does: edit RustImpl/<c>, CImpl/<c>, CompTests/<c>; recorded, so no blessing follows
+    advised:
+      - {judgment: GenCodeAnchored}
+      - {judgment: "GumboVerusConsistent/{c}"}
+
+  sign-off:
+    by: reviewer
+    does: bless a measurement of the reviewed bytes under the reviewer's key; the chain's head is the current sign-off
+
+  build:
+    by: ci
+    does: build the system from the generated tree
+    requires:
+      - {judgment: GenCodeAnchored}
+      - {judgment: CodegenInSync}
+
+  certify:
+    by: administrator
+    does: bless the latest passing Complete record as bless/Certificate
+    requires:
+      - {judgment: Complete}

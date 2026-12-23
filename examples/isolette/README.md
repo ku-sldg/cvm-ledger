@@ -1,7 +1,9 @@
 # The isolette example: cvm-ledger in the HAMR workflow
 
 The SysML v2 isolette (INSPECTA-models) attested through an artifact
-ontology. The declarations are the four YAML files here; the design is
+ontology. The scenes run on `artifacts.yaml` here, the earlier per-project
+form of the declarations; the current design splits it into the
+per-release specification in `../hamr/` and `instance.yaml`. The design is
 [docs/artifact_ontology.md](../../docs/artifact_ontology.md), and
 [docs/lifecycle_attestation_summary.md](../../docs/lifecycle_attestation_summary.md)
 is the short version. Everything runs on one machine against a file-backend
@@ -16,10 +18,9 @@ ledger under `ledger/`, with the real CVM, the real ASPs and the real HAMR.
 
 | File | What it is |
 |---|---|
-| `artifacts.yaml` | the artifacts, who establishes each, the tool and its commands |
-| `judgments.yaml` | the claims and the evidence each needs |
-| `workflow.yaml` | the acts and the judgments each requires (not enforced yet) |
-| `attestation-stack.yaml` | the CVM and ASPs as artifacts (not provisioned yet) |
+| `artifacts.yaml` | the per-project declarations the example runs on: the earlier form, superseded in design |
+| `instance.yaml` | the isolette's instance file under the current design: its components and the instances of each kind of `../hamr/`. A draft nothing reads yet |
+| `../hamr/` | the specification of a HAMR release: kinds, protocol templates, judgment templates, workflow. Drafts nothing reads yet |
 | `make_protocols.py` | writes `protocols/`, one directory per chain; a hand-written stand-in for the compiler |
 | `run.sh` | the scenes |
 | `provenance.py`, `slot.py` | print an appraisal's golden sources; print one slot of a stored bundle |
@@ -101,14 +102,18 @@ come from the codegen report's `overwrittenIfExists` paths (321 files).
 ## What it does not do yet
 
 - **The compiler and the conformance checker.** `make_protocols.py` is
-  hand-written, and nothing checks the directories against `judgments.yaml`.
-- **Offline judgments.** `CodegenInSync`, `ModelSanctioned` and `Complete`
-  are declared and not computed.
+  hand-written, and nothing checks the directories against
+  `../hamr/judgments.yaml`.
+- **The current design.** The scenes bless each judgment protocol and gate the
+  promote on anchored inputs; the design now blesses templates once per
+  release and advances a promote on a clean exit alone (docs §10).
+- **Offline judgments.** `CodegenInSync` and `Complete` are declared and not
+  computed.
 - **Preconditions in `bless`.** The driver, not the tool, reads the promote's
-  appraisal before blessing. `workflow.yaml` is not consulted.
+  appraisal before blessing. `../hamr/workflow.yaml` is not consulted.
 - **Re-measurement after a command.** The design measures the inputs again
   after the tool has run; these protocols measure them once.
 - **Parties.** Administrator, developer and protocol author are notes on
   blessings signed with the stack's one demo key.
-- **Views and developer-owned code.** `CodegenConfig`, `CompContracts/{c}`,
-  `CompImpls/{c}` and the rest are declared and not measured.
+- **Views and developer-owned code.** Contracts, woven regions and
+  application code are declared and not measured.

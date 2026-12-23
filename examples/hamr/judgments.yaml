@@ -1,0 +1,123 @@
+# Judgment templates for a HAMR release: claims about the artifacts of
+# artifacts.yaml, each with the evidence that supports it and the premises
+# that evidence rests on. One entry is one family: reviewed and blessed
+# once, with the release; no instance of it is blessed.
+#
+#   one-per   the kind a family has one instance of; `{c}` takes the name of
+#             each instance of that kind in a project's instance file. A
+#             judgment without it is one judgment for the project.
+#   targets   the artifacts the judgment is about and measures. A view is
+#             allowed: its parent file is read whole and only the view's
+#             region is judged. How each target is judged follows from how
+#             its artifact is declared (protocols.yaml, `targets`).
+#   commands  tool runs, in order; each result is judged live.
+#   requires  the chains whose references the targets are judged against.
+#   protocol  the template the judgment's protocol instantiates; null: none yet.
+#   premises  what the evidence relies on; `discharged-by` names the protocol
+#             component that establishes one, or none while it is informal.
+#
+# Design: docs/artifact_ontology.md. DRAFT; nothing reads this file yet.
+
+schema: judgment-templates/v0
+release: hamr 4.20260720
+artifacts: artifacts.yaml
+protocols: protocols.yaml
+
+judgments:
+
+  ModelWellFormed:
+    claim: the SysML model, with the libraries it imports, type-checks under the blessed HAMR
+    evidence:
+      targets:  [SysModel, SysLib, Tool/hamr]          # a tool that reads whole files keeps whole files
+      commands: [hamr.tipe]
+      requires: ["bless/SysModel/*", "bless/SysLib/*", bless/Tool/hamr]
+      protocol: judge/ModelWellFormed
+    premises:
+      tipe-inputs-closed:
+        text: hamr.tipe depends only on its sourcepath and the jar (no cache, no environment)
+        discharged-by: none
+      path-runs-measured-jar:
+        text: the `hamr` resolved on PATH executes the measured Tool/hamr
+        discharged-by: none
+      exit0-means-wellformed:
+        text: exit 0 means well-formed, by Sireum's contract for `hamr sysml tipe`
+        discharged-by: none
+
+  GenCodeAnchored:
+    claim: the generated code on disk is what the last clean code-generation run produced
+    evidence:
+      targets:  [GenCode, CodegenReport, AttestationReport, Instance]
+      requires: [promote/hamr.codegen, promote/ledger.derive-instance]
+      protocol: judge/GenCodeAnchored
+    premises:
+      reference-is-a-clean-run:
+        text: the reference of promote/hamr.codegen is a run whose result was exit 0
+        discharged-by: none                             # the advance of a promote checks its result slot
+
+  CodegenInSync:
+    claim: the reference code-generation run read the currently blessed model, libraries and tool
+    evidence:
+      requires: [promote/hamr.codegen, "bless/SysModel/*", "bless/SysLib/*", bless/Tool/hamr]
+      compare:                                          # offline: stored packages, no CVM run, no protocol
+        left:  {reference: promote/hamr.codegen, slots: [SysModel, SysLib, Tool/hamr]}
+        right: {heads: ["bless/SysModel/*", "bless/SysLib/*", bless/Tool/hamr], slots: [SysModel, SysLib, Tool/hamr]}
+    premises:
+      ledger-integrity:
+        text: the stored packages are the signed packages
+        discharged-by: none
+
+  "GumboVerusConsistent/{c}":
+    one-per: CompContracts
+    claim: the Verus clauses woven into {c}'s application file are HAMR's translation of {c}'s blessed GUMBO contract
+    evidence:
+      targets:
+        - "CompContracts/{c}"                           # a view: the model file is read, the contract's region is judged
+        - "RustImpl/{c}.woven"                          # a view: the application file is read, its marker regions are judged
+        - Tool/hamr
+      requires: ["bless/SysModel/*", promote/hamr.codegen, bless/Tool/hamr]
+      also: ["CodegenInSync on CompContracts/{c}"]      # the reference run translated this same contract: the third condition
+      protocol: null                                    # needs the region-aware companions
+    premises:
+      hamr-translates-correctly:
+        text: HAMR's translation of a GUMBO clause into Verus is correct; a clause that matches is a byte comparison, not a semantic one
+        discharged-by: none
+      reports-are-complete:
+        text: the attestation report names every clause of the contract
+        discharged-by: none
+
+  "VerusVerified/{c}":
+    one-per: RustImpl
+    claim: "{c}'s implementation satisfies its Verus contracts"
+    evidence:
+      targets:  ["RustImpl/{c}", "RustImpl/{c}.woven", GenCode/data, Tool/verus]
+      commands: ["verus.verify/{c}"]
+      requires: [promote/hamr.codegen, bless/Tool/verus]
+      protocol: null
+    premises:
+      exit0-means-verified:
+        text: exit 0 of `make verus` means every proof obligation of the crate was discharged
+        discharged-by: none
+
+  Complete:
+    claim: the ledger closes the argument this release's templates lay out for the project; every obligation is met against one snapshot of the current references
+    evidence:
+      requires: [bless/Specification, bless/Stack, promote/hamr.codegen, promote/ledger.derive-instance]
+      obligations:                                      # built-in; instances come from the instance file at the reference run
+        - artifact-has-reference                        # every blessed artifact has a head signed by its declared party; every generated one a slot in its reference run; none for a recorded one
+        - reference-run-is-clean                        # each promote's reference rests on a clean result
+        - judgment-holds                                # every family, for every instance of the kind it is one per: the latest appraisal passed
+        - evidence-current                              # each appraisal is anchored to the current references, all from one snapshot
+        - protocol-conforms                             # the conformance tool accepts each protocol relied on against its template
+        - in-sync                                       # CodegenInSync: the reference run read the blessed inputs
+        - primitive-anchored                            # every bundle's CVM and ASP digests match the stack's blessed primitives
+      records: {obligations: all, premises: all}
+    premises:
+      reports-are-complete:
+        text: HAMR's reports list every component, contract and clause of the model
+        discharged-by: none
+      cvm-reports-own-digest:
+        text: the running CVM's self slot is the digest of its executable
+        discharged-by: none
+      ledger-integrity:
+        text: the stored records are the signed records
+        discharged-by: none

@@ -1,0 +1,79 @@
+# Protocol templates for a HAMR release: how each abstract artifact is
+# measured and judged, and the shape of the protocol for each kind of chain.
+# A template carries no project-specific ASP argument. This mapping, with
+# artifacts.yaml, is what is blessed per release. A concretizing tool fills
+# the arguments from a project's instance file; a conformance tool checks
+# every concrete protocol against these templates (docs §6).
+# DRAFT; nothing reads this file yet. Entries marked `to build` name ASPs
+# that do not exist.
+
+schema: protocol-templates/v0
+release: hamr 4.20260720
+artifacts: artifacts.yaml
+
+# How each content class is observed. `recording` is a second ASP id the
+# manifest maps to the same binary, paired with the always-pass companion:
+# for what is measured and signed and judged against nothing.
+measure:
+  bytes:       {asp: readfile,      companion: goldenbytes_appr,   recording: record_readfile}
+  digest:      {asp: hashfile,      companion: goldenbytes_appr,   recording: record_hashfile}
+  digest-map:  {asp: hashfile_many, companion: hashfile_many_appr, recording: record_hashfile_many}
+always-pass:   magic_appr
+
+# How a view is judged. Its parent file is read whole as bytes; the companion
+# cuts the region from the evidence and from the parent's reference with the
+# same code in the same run, and compares only that.
+regions:
+  hamr-markers:
+    {read-as: read_woven, binary: readfile, companion: marker_regions_appr, status: to build,
+     cuts: "the text between each `// BEGIN MARKER <name>` and `// END MARKER <name>`",
+     within: "clauses, at the comment that names each (`// assume <id>`, `// case <id>`, `// guarantee <id>`)",
+     refusal: "structured: the regions and clauses that differ; a difference outside any clause is flagged"}
+  gumbo-block:
+    {read-as: read_contract, binary: readfile, companion: gumbo_region_appr, status: to build,
+     cuts: "the `language \"GUMBO\" /*{ … }*/` block of the part definition named by the anchor, found by content",
+     within: "clauses, at their declarations", refusal: as hamr-markers}
+  hamr-directive-comment:
+    {status: to build, cuts: "the `//@ HAMR:` lines at the head of the file"}
+
+# How a command is run and its result judged.
+run:
+  hamr:   {asp: run_command_hamr,  companion: run_command_hamr_appr}     # live: exit 0
+  verus:  {asp: run_command_cargo, companion: run_command_cargo_appr}    # to confirm for `make verus`
+
+# The term of each kind of chain. One bseq both_paths chain, signed once;
+# the ledger wraps it with the nonce, the provenance block and the signature.
+terms:
+  bless/<artifact>:
+    [measure the artifact]
+  promote/<tool>.<command>:
+    [measure Tool/<tool>, measure each read, run the command, record each write]
+  judge/<judgment>:
+    [measure each target, run each command in order, measure each target again]
+
+# What each target of a concrete protocol is, by how its artifact is declared.
+targets:
+  blessed:
+    measured-under: "measure.<content>.asp"
+    judged-against: "the head of bless/<id>"
+  generated:
+    measured-under: "measure.<content>.asp"
+    judged-against: "its slot in the reference run of promote/<by>"
+    in-its-own-promote: "measure.<content>.recording"      # the run that writes it records it
+  recorded:
+    measured-under: "measure.<content>.recording"
+    judged-against: nothing
+  view:
+    target-id: "the view's id"
+    measured-under: "regions.<region>.read-as, over the whole parent file"
+    judged-against: "the parent's reference, on the region only"
+  result:
+    measured-under: "run.<tool>.asp"
+    judged-against: "nothing; judged live"
+
+session:
+  types: "every measuring id EXTEND with no input evidence; every companion REPLACE"
+  companions: "as `measure`, `regions` and `run` give"
+manifest:
+  asps: "every id used"
+  fs-map: "each recording or region id to its binary"

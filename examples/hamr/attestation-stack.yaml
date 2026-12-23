@@ -1,10 +1,9 @@
 # The attestation stack as artifacts: the CVM, the ASPs and the evidence
-# tools a project's protocols run on. Owned by the attestation team and
-# shipped with cvm-ledger; a project's artifacts.yaml refers to it and
-# declares nothing of its own about the stack. Blessed as bless/Stack by the
-# administrator, separately from the project's declarations, so a stack
-# upgrade re-blesses this file and nothing in the project.
-# DRAFT for iteration.
+# tools that protocols run on. Owned by the attestation team and shipped
+# with cvm-ledger. Blessed as bless/Stack by the administrator, separately
+# from a HAMR release's specification, so a stack upgrade re-blesses this
+# file and nothing else. The verdict's `stack` field compares every bundle's
+# CVM and ASP digests with these. DRAFT; the chains are not provisioned.
 
 schema: attestation-stack/v0
 stack: cvm-ledger 0.1.0
@@ -41,21 +40,8 @@ artifacts:
   Primitive/asp.sig_appr:            {at: asp_bin:sig_appr,             measured-by: prov.asp}
   Primitive/evidence-tools:          {at: evidence_tools:.}             # not dispatched by the CVM; used by the ledger to summarize and type-check
 
-# The content-class binding: which primitives realize each observation and
-# judge it. Stack knowledge, read by the compiler rather than hard-coded.
-observers:
-  bytes:       {asp: Primitive/asp.readfile,      appr: Primitive/asp.goldenbytes_appr}
-  digest:      {asp: Primitive/asp.hashfile,      appr: Primitive/asp.goldenbytes_appr}
-  digest-map:  {asp: Primitive/asp.hashfile_many, appr: Primitive/asp.hashfile_many_appr}
-  result:      {asp: "Primitive/asp.run_command_<tool>", appr: "Primitive/asp.run_command_<tool>_appr"}
-  signature:   {asp: Primitive/asp.sig,           appr: Primitive/asp.sig_appr}
-
-# Recording ids: a second id the manifest maps to the same binary, paired with
-# the always-pass companion. For what a promote itself writes: measured and
-# signed, judged against nothing. Refused for anything else.
-recorded:
-  digest:      {id: record_hashfile,      binary: Primitive/asp.hashfile,      appr: Primitive/asp.magic_appr}
-  digest-map:  {id: record_hashfile_many, binary: Primitive/asp.hashfile_many, appr: Primitive/asp.magic_appr}
+# Which primitive measures and judges each kind of artifact is in protocols.yaml,
+# blessed with the release's specification.
 
 # What the self-measurement can and cannot say: anchoring `self` to the
 # Primitive/cvm head says the running CVM reports the approved digest. A CVM

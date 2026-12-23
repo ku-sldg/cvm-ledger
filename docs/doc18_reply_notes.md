@@ -306,6 +306,33 @@ The reply was drafted from these notes and pushed as `docs/19-declaration-schema
 - **Naming the two halves of `CodegenInSync`** (from decision 4): ours and
   `GenCodeAnchored` already do; the formalization's is their conjunction.
 
+## Found while rewriting the drafts (step 1 of the update, 2026-12-22)
+
+- **Correction to docs/19, gap 8, as pushed.** It says "every component has a
+  C file, eleven also have a Rust crate, and seven have GUMBO contracts". By
+  the codegen report the isolette has eleven model components; NINE have a
+  Rust implementation and two are C only; seven have contracts. The count of
+  eleven took two runtime-monitor crates for components. To fix in the
+  planning repository on Adam's word.
+- **A promote's arguments depend on its own output.** The files a
+  code-generation run must record are known only from the report it writes,
+  and the instance file is derived after it. Three ways out are listed in
+  `artifact_ontology.md` §11; not decided. This is docs/17 §7 item 12.
+- **A contract can reach into another file.** Three isolette contracts use
+  definitions in `GUMBO_Library.sysml`, by the attestation report. A
+  `CompContracts` view may need several parents (John's gap 3).
+- **Short names.** In the isolette a component's own name is unique but
+  terse (`ma`, `oit`), and the crate name is the whole instance path, so it
+  cannot be derived from the short name as decision 4 assumed. The instance
+  file carries both.
+- **Thirty files no kind covers**: `logging.rs`, component `mod.rs`, the
+  manifests of shared crates. Listed under `uncovered` in the instance file.
+- **Whether `bless-model` requires the model to type-check** was in the old
+  workflow draft and was not revisited when the promote lost its gates.
+
+Further questions for John that follow: are short names unique in general;
+is a contract's use of the GUMBO library part of the contract for alignment.
+
 ## Not yet decided
 
 Nothing from John's document. The walk-through covered §8.6 Q1–Q5 and gaps

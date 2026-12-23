@@ -1,0 +1,134 @@
+# The artifact specification for a HAMR release: the classes of artifact a
+# HAMR Microkit workflow generates or develops, how each is observed, who or
+# what establishes it, and the tools that act on them. It names no project,
+# no component and no file of a project: those are in a project's instance
+# file (examples/isolette/instance.yaml), which a tool derives.
+#
+# Blessed once per HAMR release, with protocols.yaml, judgments.yaml and
+# workflow.yaml; every installation of that release shares the blessing.
+# Design: docs/artifact_ontology.md. DRAFT; nothing reads this file yet.
+
+schema: artifact-specification/v0
+release: hamr 4.20260720
+
+# A location is <root>:<relpath>. Roots are named here and bound by the host.
+roots: [project, hamr, sysml_libs]
+
+parties:
+  administrator: blesses the model, the libraries and the tools
+  reviewer:      signs off reviewed content, under their own key
+  pipeline:      advances the reference of a code-generation run (proposed; not settled)
+
+# ── kinds ────────────────────────────────────────────────────────────────────
+# per          what an instance is: the project, a file, a component, a named thing
+# content      bytes | digest | digest-map | digest-map-composite
+# established  blessed   a party vouches for the bytes: its own chain bless/<id>
+#              generated a tool command produces it: its slot in promote/<tool>.<command>
+#              recorded  measured and signed, judged against nothing
+# at           where an instance is; {file}, {c}, {crate} come from the instance file
+# instances    how the instance file's list for this kind is derived
+# A view (view-of, region) is a region of another kind's bytes. It is never
+# measured by itself: its parent is read whole, and a region-aware companion
+# judges the region against the parent's reference (docs §5).
+# Ids are Kind/instance.facet. A kind per file takes everything after the
+# slash as the path; any other kind takes instance.facet.
+kinds:
+
+  # what the administrator blesses
+  SysModel:
+    {per: file, content: bytes, established: blessed, by: administrator,
+     at: "project:sysml/{file}", instances: every .sysml file of the project's model directory}
+  SysLib:
+    {per: name, content: digest-map, established: blessed, by: administrator,
+     at: {tree: "sysml_libs:.", suffix: .sysml}, instances: [hamr-aadl]}
+  Tool:
+    {per: name, content: digest, established: blessed, by: administrator,
+     instances: one per entry of `tools` below}
+
+  # views of the model
+  CodegenConfig:
+    {per: project, view-of: SysModel, region: hamr-directive-comment}
+  CompContracts:
+    {per: component, view-of: SysModel, region: gumbo-block, anchor: "{classifier}",
+     instances: components the codegen report gives a gumboReport}
+
+  # what HAMR generates
+  CodegenReport:
+    {per: project, content: bytes, established: generated, by: hamr.codegen,
+     at: "project:hamr/microkit/reporting/codegen_report_sysml.json"}
+  AttestationReport:
+    {per: project, content: bytes, established: generated, by: hamr.codegen,
+     at: "project:hamr/microkit/attestation/sysml_attestation_report.json"}
+  GenCode:
+    {per: name, content: digest-map, established: generated, by: hamr.codegen,
+     at: {root: "project:hamr/microkit", files: from-instance-file},
+     instances: [system, data, rest], note: the files the codegen report marks overwrittenIfExists}
+
+  # what people write: recorded, never compared with an approved copy
+  RustImpl:
+    {per: component, content: bytes, established: recorded,
+     at: "project:hamr/microkit/crates/{crate}/src/component/{crate}_app.rs",
+     instances: components the codegen report gives a rustReport}
+  RustImpl.woven:                    # the generated regions inside it: anchored to the code-generation run
+    {per: component, view-of: RustImpl, region: hamr-markers, established: generated, by: hamr.codegen}
+  CImpl:
+    {per: component, content: bytes, established: recorded,
+     at: "project:hamr/microkit/components/{crate}/src/{crate}_user.c",
+     instances: every component}
+  CompTests:                         # provisional: revisit if tests differ from developer code
+    {per: component, content: digest-map, established: recorded,
+     at: {files: ["project:hamr/microkit/crates/{crate}/src/test/mod.rs",
+                  "project:hamr/microkit/crates/{crate}/src/test/tests.rs"]},
+     instances: as RustImpl}
+  Scaffold:                          # provisional: Cargo.toml and the toolchain pin can change a build or a proof
+    {per: component, content: digest-map, established: recorded,
+     at: {files: ["project:hamr/microkit/crates/{crate}/Cargo.toml",
+                  "project:hamr/microkit/crates/{crate}/Makefile",
+                  "project:hamr/microkit/crates/{crate}/rust-toolchain.toml"]},
+     instances: as RustImpl}
+  Schedule:                          # provisional: a schedule has a validity judgment with a review half
+    {per: name, content: digest, established: recorded,
+     at: "project:hamr/microkit/{name}.schedule.xml", instances: [microkit, monitor.microkit]}
+
+  # the project's instance file is itself an artifact
+  Instance:
+    {per: project, content: bytes, established: generated, by: ledger.derive-instance,
+     at: "project:assurance/instance.yaml"}
+
+# ── tools ────────────────────────────────────────────────────────────────────
+# The tool named t is the artifact Tool/t; every command of it reads that
+# artifact. A command template says what runs, what it reads and what it
+# writes. `one-per` makes it a family, one run for each instance of the kind.
+# A command with `writes` has a reference chain promote/<tool>.<command>,
+# which advances when the command exits cleanly, and on nothing else.
+tools:
+  hamr:
+    at: "hamr:bin/sireum.jar"
+    commands:
+      codegen:
+        run: [hamr, sysml, codegen, --package-name, "{project}", --platform, Microkit,
+              --runtime-monitoring, --no-proyek-ive,
+              --workspace-root-dir, "project:sysml",
+              --sourcepath, "project:sysml:sysml_libs:.",
+              --system-name, "{system}",
+              --output-dir, "project:hamr", --sel4-output-dir, "project:hamr/microkit",
+              "project:sysml/{system-file}"]
+        reads:  [SysModel, SysLib]
+        writes: [CodegenReport, AttestationReport, GenCode, RustImpl.woven]
+      tipe:
+        run:   [hamr, sysml, tipe, --sourcepath, "project:sysml:sysml_libs:."]
+        reads: [SysModel, SysLib]
+  ledger:                            # the tool that derives the instance file (docs §4)
+    at: null                         # not built
+    commands:
+      derive-instance:
+        reads:  [CodegenReport, AttestationReport]
+        writes: [Instance]
+  verus:                             # declared to show a per-component family; not exercised by the example
+    at: null
+    commands:
+      "verify/{c}":
+        one-per: RustImpl
+        run:   [make, verus]
+        cwd:   "project:hamr/microkit/crates/{crate}"
+        reads: ["RustImpl/{c}", "RustImpl/{c}.woven", GenCode/data]
