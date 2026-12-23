@@ -40,7 +40,7 @@ COMPS = {"readfile": "goldenbytes_appr", "hashfile": "goldenbytes_appr",
 # Recording ids: the same binaries under the always-pass companion, for what a
 # promote itself writes. Measured and signed, judged against nothing: the head
 # they would be compared with is the one they are about to replace.
-RECORDING = {"record_hashfile": "hashfile", "record_hashfile_many": "hashfile_many"}
+RECORDING = {"record_readfile": "readfile", "record_hashfile": "hashfile", "record_hashfile_many": "hashfile_many"}
 COMPS.update(dict.fromkeys(RECORDING, "magic_appr"))
 
 
@@ -112,14 +112,18 @@ def report_outputs() -> dict:
     return {"GenCode/rest": rest, "GenCode/system": system, "GenCode/data": data}
 
 
-def gen_outputs(p: Protocol, recorded: bool = False) -> list:
-    """What codegen generates: judged in a judgment, recorded in the promote that writes it."""
-    one, many = ("record_hashfile", "record_hashfile_many") if recorded else ("hashfile", "hashfile_many")
-    out = [p.target(one, "CodegenReport", {"filepath": str(REPORT), "env_var": ""}),
-           p.target(one, "Attestation/report", {"filepath": str(ATT_REPORT), "env_var": ""})]
-    for targ, files in report_outputs().items():
-        out.append(p.target(many, targ, {"root": str(MICROKIT), "files": files}))
-    return out
+def gen_sets(p: Protocol, recorded: bool = False) -> list:
+    """The generated file sets: judged in a judgment, recorded in the promote that writes them."""
+    many = "record_hashfile_many" if recorded else "hashfile_many"
+    return [p.target(many, targ, {"root": str(MICROKIT), "files": files}) for targ, files in report_outputs().items()]
+
+
+def reports(p: Protocol) -> list:
+    """HAMR's two reports, whole, recorded by the promote: the instance data is
+    derived from this copy. No judgment measures them again: a 700 KB file as
+    bytes beside its golden is more than the evidence tools take by default."""
+    return [p.target("record_readfile", "CodegenReport", {"filepath": str(REPORT), "env_var": ""}),
+            p.target("record_readfile", "Attestation/report", {"filepath": str(ATT_REPORT), "env_var": ""})]
 
 
 def codegen_cmd() -> list:
@@ -141,12 +145,13 @@ def main() -> None:
     p.write(libs(p))
 
     p = Protocol("promote/hamr.codegen", "Promote: the model, the libraries and the tool, then HAMR codegen in place, "
-                 "then what it generated; one signature. Inputs are judged against their bless/ heads; outputs are recorded, not judged.")
+                 "then what it generated; one signature. It becomes the reference when HAMR exits cleanly, and on nothing "
+                 "else: whether its inputs were blessed is reported, not required. Outputs are recorded, not judged.")
     run = p.target("run_command_hamr", "hamr.codegen.result", {"exe_args": codegen_cmd()})
-    p.write(chain(model_inputs(p) + [libs(p), jar(p), run] + gen_outputs(p, recorded=True)))
+    p.write(chain(model_inputs(p) + [libs(p), jar(p), run] + reports(p) + gen_sets(p, recorded=True)))
 
     p = Protocol("judge/GenCodeAnchored", "Judgment: the generated code on disk is what the last promote produced.")
-    p.write(chain(gen_outputs(p)))
+    p.write(chain(gen_sets(p)))
 
     p = Protocol("judge/ModelWellFormed", "Judgment: the model and libraries type-check under the blessed HAMR; "
                  "the type checker's exit code is the result.")

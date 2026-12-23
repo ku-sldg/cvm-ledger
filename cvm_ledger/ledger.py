@@ -348,6 +348,7 @@ class BlessingRecord(LedgerRecord):
     protocol_id: str
     note: str = ""
     supersedes: List[str] = []
+    rests_on: List[str] = []  # appraisal bids: for a promote, the ones that show its commands exited cleanly
 
 
 class PackageIdentity(BaseModel):

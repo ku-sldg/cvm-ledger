@@ -8,13 +8,14 @@ import sys
 import tempfile
 from typing import List, Optional
 
-from .appraise import ACCEPTED_ON, accepted, appraise, attest, classify, held, interpret, publish_appraisal, reading, run_appraisal
+from .appraise import (ACCEPTED_ON, ADVANCES_ON, accepted, appraise, attest, classify, held, in_sync, interpret, publish_appraisal,
+                       reading, run_appraisal)
 from .bundle_dir import Bundle
 from .common import LedgerError
 from .config import CvmConfig, LedgerConfig
 from .cvm import CvmError, CvmSubprocessClient, ProtocolDir
 from .ledger_immudb import open_ledger
-from .prov import bless, show
+from .prov import bless, promote, show
 from .runs import publish_measurement, run_measurement
 from .summarizer import Component, VerifiedSummarizer, overall
 from .sync import Ingest, backup, everything, open_locator, references, sync
@@ -31,7 +32,7 @@ def _summarizer() -> VerifiedSummarizer:
 
 
 def print_verdict(components: List[Component], classes: Optional[List[str]] = None, provenance: Optional[list] = None,
-                  strict: bool = False) -> int:
+                  strict: bool = False, on: tuple = ACCEPTED_ON) -> int:
     """The reading and every failing component. Under an ontology a run is
     `accepted` when its integrity, results and anchoring held, and `passed`
     when every class did; the exit code follows the first, or the second
@@ -47,7 +48,7 @@ def print_verdict(components: List[Component], classes: Optional[List[str]] = No
             print(f"  {c.targ_id or c.target_asp}: {c.appr_asp}: {c.reason or 'failed'}")
         return EXIT_FAILED_VERDICT
     r = reading(components, classes, provenance or [])
-    ok = accepted(components, classes, strict)
+    ok = accepted(components, classes, strict, on)
     word = "passed" if r["passed"] else ("accepted" if ok else "FAIL")
     parts = [f"{n} components", *([f"result {r['result']}"] if r["result"] != "none" else []),
              "anchored" if r["anchored"] else "not anchored", f"protocol {r['protocol']}", f"stack {r['stack']}"]
@@ -55,13 +56,13 @@ def print_verdict(components: List[Component], classes: Optional[List[str]] = No
     failing = [(c, k) for c, k in zip(components, classes) if not held(c, k)]
     lines: dict = {}  # a repeated slot (asp:<id> once per dispatch) is one line
     for c, k in failing:
-        if strict or k in ACCEPTED_ON:
+        if strict or k in on:
             reason = c.reason or ("recorded, not judged" if c.passed else "failed")
             line = f"  [{k}] {c.targ_id or c.target_asp}: {c.appr_asp}: {reason}"
             lines[line] = lines.get(line, 0) + 1
     for line, times in lines.items():
         print(line + (f" (x{times})" if times > 1 else ""))
-    for k in dict.fromkeys(k for _c, k in failing if not (strict or k in ACCEPTED_ON)):
+    for k in dict.fromkeys(k for _c, k in failing if not (strict or k in on)):
         names = list(dict.fromkeys(c.targ_id or c.target_asp for c, kk in failing if kk == k))
         print(f"  (not counted) [{k}] {', '.join(names)}")
     return EXIT_OK if ok else EXIT_FAILED_VERDICT
@@ -107,6 +108,30 @@ def cmd_provision(args) -> int:
     bless(ledger, config, rec.bid, note=args.note or "")
     print(rec.bid)
     return EXIT_OK
+
+
+def cmd_promote(args) -> int:
+    config = LedgerConfig()
+    ledger = open_ledger(config)
+    measurement, appraisal, components, blessing = promote(_client(), ledger, config, _summarizer(),
+                                                           ProtocolDir.load(args.protocol_dir), note=args.note or "")
+    print(measurement.bid)
+    print(appraisal.bid)
+    print_verdict(components, classify(ledger, measurement.bid, components), appraisal.golden_provenance, on=ADVANCES_ON)
+    if blessing is None:
+        print(f"reference of {measurement.protocol_id} not advanced: a command did not exit cleanly")
+        return EXIT_FAILED_VERDICT
+    print(f"reference of {measurement.protocol_id} advanced: blessing/{blessing.bundle_bid}")
+    return EXIT_OK
+
+
+def cmd_in_sync(args) -> int:
+    rows = in_sync(open_ledger(LedgerConfig()), args.chain)
+    stale = [r for r in rows if not r[3]]
+    print(f"{args.chain}: {'in sync' if not stale else 'NOT in sync'} ({len(rows) - len(stale)} of {len(rows)} inputs are the blessed ones)")
+    for target, chain, head, _eq in stale:
+        print(f"  {target}: " + (f"differs from the head of {chain} ({head[:12]}…)" if head else f"{chain} has no head"))
+    return EXIT_OK if not stale else EXIT_FAILED_VERDICT
 
 
 def cmd_appraise(args) -> int:
@@ -212,6 +237,15 @@ def build_parser() -> argparse.ArgumentParser:
     pv.add_argument("--note")
     pv.add_argument("--no-publish", action="store_true", help=argparse.SUPPRESS)
     pv.set_defaults(fn=cmd_provision)
+
+    pm = sub.add_parser("promote", help="run a command that writes, and advance its reference if and only if it exited cleanly")
+    pm.add_argument("protocol_dir")
+    pm.add_argument("--note")
+    pm.set_defaults(fn=cmd_promote)
+
+    ins = sub.add_parser("in-sync", help="compare what a promote's reference run read with the currently blessed inputs (no CVM run)")
+    ins.add_argument("chain", help="promote/<tool>.<command>")
+    ins.set_defaults(fn=cmd_in_sync)
 
     ap = sub.add_parser("appraise", help="judge a stored measurement against the reference")
     ap.add_argument("bid")

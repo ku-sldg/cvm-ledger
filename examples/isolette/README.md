@@ -10,7 +10,7 @@ is the short version. Everything runs on one machine against a file-backend
 ledger under `ledger/`, with the real CVM, the real ASPs and the real HAMR.
 
 ```bash
-./run.sh            # all eight scenes, from an empty ledger (about three minutes)
+./run.sh            # all eight scenes, from an empty ledger (a little over three minutes)
 ./run.sh 6          # one scene; the ledger and bids.txt persist between runs
 ```
 
@@ -41,9 +41,9 @@ golden from the chain the ontology names for that artifact.
 | `bless/SysModel/<File>.sysml` ×11 | the file, whole bytes | the administrator |
 | `bless/SysLib/hamr-aadl` | the 17 library files | the administrator |
 | `bless/Tool/hamr` | the Sireum jar | the administrator |
-| `promote/hamr.codegen` | the 13 inputs, `hamr.codegen.result` (HAMR runs), then, recorded and not judged, `CodegenReport`, `Attestation/report`, `GenCode/rest`, `GenCode/system`, `GenCode/data` | the administrator, once its inputs are anchored and HAMR exited 0 |
+| `promote/hamr.codegen` | the 13 inputs, `hamr.codegen.result` (HAMR runs), then, recorded and not judged, the two HAMR reports as bytes and `GenCode/rest`, `GenCode/system`, `GenCode/data` | nobody: `promote` advances it when HAMR exits 0, and on nothing else |
 | `judge/ModelWellFormed` | the 13 inputs, then `hamr.tipe.result` | the protocol author; the head pins the protocol, never a target |
-| `judge/GenCodeAnchored` | the five generated artifacts | the protocol author |
+| `judge/GenCodeAnchored` | the three sets of generated files | the protocol author |
 
 Every protocol is one `bseq both_paths` chain under one signature (`lseq`
 between EXTEND/InNone ASPs fails the type check). The `GenCode` file lists
@@ -63,25 +63,29 @@ come from the codegen report's `overwrittenIfExists` paths (321 files).
    blessed the protocol that looked. With `--strict` the same run exits 1.
    The protocol author then blesses a measurement of the protocol
    (`provision`), and it reads `passed`.
-4. **A model edit, then one re-bless.** With `Regulate.sysml` edited, the
-   judgment fails with exactly `[anchoring] SysModel/Regulate.sysml`: the
-   type checker passed, the file is unsanctioned. The administrator
-   re-provisions that one chain; the judgment passes again with no act of
-   its own. Before this increment, `tipe` held its own copy of the model and
-   had to be re-provisioned too.
-5. **The promote.** `measure promote_hamr.codegen` runs HAMR codegen in place
-   under one signature (about 15 s). `appraise` then judges it before it is
-   blessed: the thirteen inputs against the current heads, HAMR's exit live.
-   The five outputs are measured under recording ids and judged against
-   nothing. It is accepted, and only then does the driver `bless` it.
+4. **A model edit, and code generation that does not wait.** With
+   `Regulate.sysml` edited, the judgment fails with exactly
+   `[anchoring] SysModel/Regulate.sysml`: the type checker passed, the file is
+   unsanctioned. A syntax error is then added for one run: `promote` records
+   the run, HAMR exits 1, and the reference is not advanced. With the error
+   removed, `promote` runs HAMR codegen in place under one signature (about
+   15 s) and the reference advances, although the model is not blessed: the
+   verdict reads `accepted (result clean; not anchored …)`. `in-sync` then
+   says so: 12 of 13 inputs are the blessed ones, and names the file.
+5. **The administrator blesses afterwards.** One `provision` of the edited
+   file. `in-sync` now reports 13 of 13 with no second code generation, since
+   the reference run read exactly those bytes, and the well-formedness
+   judgment passes strictly with no act of its own.
 6. **Generated code anchored to the promote head.** The protocol author
    blesses `judge_GenCodeAnchored`; `attest` passes. A hand edit of a
    generated header fails with
    `[anchoring] GenCode/rest: … hash drift: types/include/sb_aadl_types.h`;
    restored, it passes.
-7. **What the ledger holds.** For the two judgments' appraisals, the reading
-   and one line per chain the goldens came from: fourteen blessings for
-   `ModelWellFormed` (its own chain first), two for `GenCodeAnchored`.
+7. **What the ledger holds.** What the promote's reference rests on: the
+   appraisal that shows a clean exit, with `anchored False` at the time. Then,
+   for the two judgments' appraisals, the reading and one line per chain the
+   goldens came from: fourteen blessings for `ModelWellFormed` (its own chain
+   first), two for `GenCodeAnchored`.
 8. **Cleanup.** The edit to `Regulate.sysml` is withdrawn from the working
    tree. Codegen leaves about 25 tracked files of the models repository
    rewritten, as a real promote does.
@@ -95,22 +99,24 @@ come from the codegen report's `overwrittenIfExists` paths (321 files).
   over sanctioned bytes (`anchored`), and whether the protocol and the
   binaries that looked were the blessed ones (`protocol`, `stack`). A
   developer acts on the first two; `--strict` demands all four.
-- A codegen run is checked against the sanctioned inputs before it becomes
-  the reference for generated code, and its record says which blessings
-  those were.
+- A code-generation run becomes the reference for generated code when HAMR
+  exits cleanly, whether or not its inputs were blessed. Whether they were is
+  a comparison made afterwards, so a blessing can follow the run.
 
 ## What it does not do yet
 
 - **The compiler and the conformance checker.** `make_protocols.py` is
   hand-written, and nothing checks the directories against
   `../hamr/judgments.yaml`.
-- **The current design.** The scenes bless each judgment protocol and gate the
-  promote on anchored inputs; the design now blesses templates once per
-  release and advances a promote on a clean exit alone (docs §10).
-- **Offline judgments.** `CodegenInSync` and `Complete` are declared and not
-  computed.
-- **Preconditions in `bless`.** The driver, not the tool, reads the promote's
-  appraisal before blessing. `../hamr/workflow.yaml` is not consulted.
+- **The current design.** The scenes still bless each judgment protocol by a
+  measurement of it; the design now blesses templates once per release and
+  checks each protocol for conformance (docs §10).
+- **Offline judgments.** `in-sync` computes `CodegenInSync` and prints it; it
+  is not yet a record in the ledger. `Complete` is declared and not computed.
+- **The audit of a promote's arguments.** A run whose file lists do not match
+  the instance file it produced should not become the reference; nothing
+  checks that yet, and the lists come from the report already on disk.
+- **The instance file** is not derived or recorded by the promote.
 - **Re-measurement after a command.** The design measures the inputs again
   after the tool has run; these protocols measure them once.
 - **Parties.** Administrator, developer and protocol author are notes on

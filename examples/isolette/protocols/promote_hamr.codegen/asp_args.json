@@ -100,7 +100,7 @@
       "asp_targid": "Tool/hamr"
     }
   },
-  "record_hashfile": {
+  "record_readfile": {
     "CodegenReport": {
       "filepath": "/Users/adampetz/Claude_workspace/INSPECTA-models/isolette/hamr/microkit/reporting/codegen_report_sysml.json",
       "env_var": "",

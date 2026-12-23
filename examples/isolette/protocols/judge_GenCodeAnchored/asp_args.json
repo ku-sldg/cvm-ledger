@@ -1,16 +1,4 @@
 {
-  "hashfile": {
-    "CodegenReport": {
-      "filepath": "/Users/adampetz/Claude_workspace/INSPECTA-models/isolette/hamr/microkit/reporting/codegen_report_sysml.json",
-      "env_var": "",
-      "asp_targid": "CodegenReport"
-    },
-    "Attestation/report": {
-      "filepath": "/Users/adampetz/Claude_workspace/INSPECTA-models/isolette/hamr/microkit/attestation/sysml_attestation_report.json",
-      "env_var": "",
-      "asp_targid": "Attestation/report"
-    }
-  },
   "hashfile_many": {
     "GenCode/rest": {
       "root": "/Users/adampetz/Claude_workspace/INSPECTA-models/isolette/hamr/microkit",

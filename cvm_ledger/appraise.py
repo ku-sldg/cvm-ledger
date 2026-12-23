@@ -447,10 +447,34 @@ def interpret(bundle: Bundle, summarizer: Summarizer) -> List[Component]:
     return summarizer.summarize(branch, bundle.session)
 
 
+def in_sync(ledger: Ledger, chain: str) -> List[Tuple[str, str, Optional[str], bool]]:
+    """Whether the reference run of promote `chain` read the currently
+    blessed inputs: per input, (target, its chain, that chain's head bid or
+    None, slots equal). A comparison of stored packages; no CVM run, since a
+    reference cannot be appraised against itself. This is `CodegenInSync`."""
+    head = ledger.head_blessing(chain)
+    if head is None:
+        raise LedgerError(f"{chain} has no reference run")
+    rec = ledger.get(head.bundle_bid)
+    onto = ontology_of(ledger, rec)
+    if onto is None:
+        raise LedgerError(f"the reference run of {chain} was taken without an ontology")
+    out = []
+    for target, value in sorted(goldens_of(ledger, rec).items()):
+        if is_configuration(target) or onto.is_result(target) or onto.recorded_in(chain, target):
+            continue
+        its_chain = onto.chain_of(target)
+        ref = head_reference(ledger, its_chain)
+        out.append((target, its_chain, ref[1].bid if ref else None,
+                    ref is not None and goldens_of(ledger, ref[1]).get(target) == value))
+    return out
+
+
 # ── reading the verdicts under an ontology ───────────────────────────────────
 
 INTEGRITY, RESULT, ANCHORING, PROTOCOL, STACK, RECORDED = "integrity", "result", "anchoring", "protocol", "stack", "recorded"
 ACCEPTED_ON = (INTEGRITY, RESULT, ANCHORING)  # what a run is accepted on; `passed` is every class
+ADVANCES_ON = (INTEGRITY, RESULT)  # what a promote becomes the reference on: its commands exited cleanly, nothing else
 PROTOCOL_SLOTS = tuple(f"input:{w}" for w in REFERENCE_INPUTS)
 
 
@@ -495,13 +519,14 @@ def classify(ledger: Ledger, judged_bid: str, components: List[Component]) -> Op
     return None if onto is None else [component_class(c, onto, judged.protocol_id) for c in components]
 
 
-def accepted(components: List[Component], classes: Optional[List[str]] = None, strict: bool = False) -> bool:
+def accepted(components: List[Component], classes: Optional[List[str]] = None, strict: bool = False,
+             on: Tuple[str, ...] = ACCEPTED_ON) -> bool:
     """What a caller acts on. Without an ontology, every component. With
-    one: integrity, results and anchoring; `strict`, every class, which is
-    the verdict's `passed`."""
+    one: the classes of `on`, by default integrity, results and anchoring;
+    `strict`, every class, which is the verdict's `passed`."""
     if classes is None:
         return overall(components)
-    return bool(components) and all(held(c, k) for c, k in zip(components, classes) if strict or k in ACCEPTED_ON)
+    return bool(components) and all(held(c, k) for c, k in zip(components, classes) if strict or k in on)
 
 
 # ── the acts ─────────────────────────────────────────────────────────────────

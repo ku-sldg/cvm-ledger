@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The isolette example: cvm-ledger in the HAMR workflow, appraised through
-# artifacts.yaml. Usage: run.sh [scenes]   e.g. run.sh 1,2   (default: all).
+# artifacts.yaml, with a promote that advances on a clean exit alone. Usage: run.sh [scenes]   e.g. run.sh 1,2   (default: all).
 # The ledger and bids.txt persist between runs; scene 1 starts them afresh.
 set -u
 EX=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$EX/../.." && pwd)
@@ -56,29 +56,29 @@ if on 3; then
 fi
 
 if on 4; then
-  scene 4 "a model edit: well-formed but unsanctioned; then the administrator re-blesses one file"
+  scene 4 "a model edit, and code generation that does not wait for it to be blessed"
   printf '\n// a reviewed change\n' >> "$ISL/sysml/Regulate.sysml"
   say "the developer's run: the type checker passes, the anchoring names the file"
   want 1 attest "$MWF"
-  say "the administrator re-blesses Regulate.sysml: its chain's head moves"
-  want 0 provision "$REGULATE" --note "administrator: reviewed change"
-  say "the judgment follows the new head with no act of its own"
-  want 0 attest "$MWF" --strict
-  remember mwf_appraisal "$(bids | sed -n 2p)"
+  say "a run in which HAMR fails never becomes the reference: a syntax error, for one run"
+  printf 'part def {\n' >> "$ISL/sysml/Regulate.sysml"
+  want 1 promote "$PROMOTE"
+  sed -i '' -e '$ d' "$ISL/sysml/Regulate.sysml"
+  say "the pipeline promotes: HAMR runs in place under the CVM; a clean exit is the one condition"
+  want 0 promote "$PROMOTE"
+  remember promote "$(bids | head -1)"
+  say "sanctioned is a comparison made afterwards: this run read a Regulate.sysml nobody has blessed"
+  want 1 in-sync promote/hamr.codegen
 fi
 
 if on 5; then
-  scene 5 "the promote: HAMR codegen under the CVM, judged on its inputs before it is blessed"
-  want 0 measure "$PROMOTE"
-  bid=$(bids | head -1); remember promote "$bid"
-  say "appraised before blessing: inputs against the current bless/ heads, HAMR's exit live; outputs recorded, not judged"
-  want 0 appraise "$bid"
-  if echo "$OUT" | grep -Eq '^verdict: (accepted|passed)'; then
-    say "accepted, so the administrator blesses it: every generated artifact's golden moves at once"
-    want 0 bless "$bid" --note "administrator: promote, inputs anchored, codegen exit 0"
-  else
-    say "not accepted: the old promote head stays"; FAIL=1
-  fi
+  scene 5 "the administrator blesses the model after the fact; no second code generation"
+  want 0 provision "$REGULATE" --note "administrator: reviewed change"
+  say "the reference run read exactly these bytes, so it is in sync as it stands"
+  want 0 in-sync promote/hamr.codegen
+  say "and the judgment follows the new head with no act of its own"
+  want 0 attest "$MWF" --strict
+  remember mwf_appraisal "$(bids | sed -n 2p)"
 fi
 
 if on 6; then
@@ -96,6 +96,8 @@ fi
 if on 7; then
   scene 7 "what the ledger holds"
   say "records: $(wc -l < "$CVM_LEDGER_DIR/ledger.jsonl" | tr -d ' ') transactions in $CVM_LEDGER_DIR/ledger.jsonl"
+  say "what the promote's reference rests on:"
+  "$PY" "$EX/provenance.py" --blessing "$(recall promote)"
   for which in mwf_appraisal gca_appraisal; do
     say "where the goldens of the $which came from, one entry per chain:"
     "$PY" "$EX/provenance.py" "$(recall $which)"

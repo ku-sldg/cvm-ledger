@@ -12,8 +12,8 @@ from .config import CvmConfig, LedgerConfig, load_appraiser_id, tool_version
 from .cvm import CvmClient, CvmError, CvmSubprocessClient, ProtocolDir
 from .bundle_dir import Bundle, BundleMeta
 from .ledger_immudb import ImmudbLedger, open_ledger
-from .prov import bless, prov_view_of, show
-from .appraise import accepted, appraise, attest, classify, inject_goldens, interpret, publish_appraisal, reference, resolve_goldens, run_appraisal
+from .prov import bless, promote, prov_view_of, show
+from .appraise import accepted, appraise, attest, classify, in_sync, inject_goldens, interpret, publish_appraisal, reference, resolve_goldens, run_appraisal
 from .ontology import Ontology, OntologyError
 from .summarizer import Component, EvidenceTypeMismatch, IllTypedTerm, Summarizer, VerifiedSummarizer, check_evidence_type, check_term_typed
 from .runs import fetch_package, ledger_protocol, measurement_request, measurement_term, publish_measurement, run_measurement

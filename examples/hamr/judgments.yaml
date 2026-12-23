@@ -46,7 +46,7 @@ judgments:
   GenCodeAnchored:
     claim: the generated code on disk is what the last clean code-generation run produced
     evidence:
-      targets:  [GenCode, CodegenReport, AttestationReport, Instance]
+      targets:  [GenCode, Instance]                    # the reports are recorded once, by the promote, and not measured again
       requires: [promote/hamr.codegen, promote/ledger.derive-instance]
       protocol: judge/GenCodeAnchored
     premises:

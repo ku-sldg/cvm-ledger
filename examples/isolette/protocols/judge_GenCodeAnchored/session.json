@@ -4,14 +4,6 @@
   "PubKey_Mapping": {},
   "Session_Context": {
     "ASP_Types": {
-      "hashfile": {
-        "FWD": {
-          "FWD": "EXTEND",
-          "_BODY": 1,
-          "EvInSig": "NONE"
-        },
-        "ATTRS": []
-      },
       "hashfile_many": {
         "FWD": {
           "FWD": "EXTEND",
@@ -25,13 +17,6 @@
           "FWD": "EXTEND",
           "_BODY": 1,
           "EvInSig": "ALL"
-        },
-        "ATTRS": []
-      },
-      "goldenbytes_appr": {
-        "FWD": {
-          "FWD": "REPLACE",
-          "_BODY": 1
         },
         "ATTRS": []
       },
@@ -51,7 +36,6 @@
       }
     },
     "ASP_Comps": {
-      "hashfile": "goldenbytes_appr",
       "hashfile_many": "hashfile_many_appr",
       "sig": "sig_appr"
     }

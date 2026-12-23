@@ -241,7 +241,7 @@
                       "TERM_BODY": {
                         "ASP_CONSTRUCTOR": "ASPC",
                         "ASP_BODY": {
-                          "ASP_ID": "record_hashfile",
+                          "ASP_ID": "record_readfile",
                           "ASP_TARG_ID": "CodegenReport"
                         }
                       }
@@ -253,7 +253,7 @@
                   "TERM_BODY": {
                     "ASP_CONSTRUCTOR": "ASPC",
                     "ASP_BODY": {
-                      "ASP_ID": "record_hashfile",
+                      "ASP_ID": "record_readfile",
                       "ASP_TARG_ID": "Attestation/report"
                     }
                   }

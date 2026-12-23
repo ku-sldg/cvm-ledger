@@ -297,6 +297,29 @@ The reply was drafted from these notes and pushed as `docs/19-declaration-schema
      contract, and clause) of the model. That is trust in the blessed tool.
      No second SysML reader is built to cross-check it.
 
+16. **File lists stay explicit arguments and are audited; a promote is rerun when its audit fails. DECIDED 2026-12-22 (after the reply).**
+   - The problem (design doc §11, docs/17 §7 item 12): a code-generation
+     run's protocol must list the files to record, and that list is only
+     known from the report the run writes.
+   - Adam's strategy: (1) the instance file is measured once, in the promote;
+     (2) each file-set protocol is concretized with explicit path arguments
+     derived from the instance file, as today; (3) the conformance tool
+     audits afterwards that the arguments the CVM recorded are consistent
+     with the instance file measured in (1). This is the argument half of
+     decision 5; no new ASP, no change to how requests are built.
+   - The instance file on disk need not be trusted or re-measured: if it is
+     altered before the concretizer reads it, the arguments disagree with
+     the signed copy.
+   - For the promote: it is concretized from the previous instance file; if
+     the audit against the instance file that same run recorded fails, the
+     run is nonconforming, is not the reference, and the pipeline
+     concretizes again and reruns. The final run has one signature over
+     inputs, code generation and outputs. No condition special to the
+     promote: a stale list is a failed conformance check.
+   - Not adopted: two separate runs; file-set ASPs reading their list from
+     disk at measurement time; the list re-used as initial evidence (kept in
+     mind as later hardening: it prevents where this detects).
+
 ## Questions to put to John in the reply
 
 - **C and Rust component files** (from decision 13): how they are treated
@@ -332,6 +355,28 @@ The reply was drafted from these notes and pushed as `docs/19-declaration-schema
 
 Further questions for John that follow: are short names unique in general;
 is a contract's use of the GUMBO library part of the contract for alignment.
+
+## Step 2 of the update, as built (2026-12-22)
+
+- `cvm-ledger promote <protocol-dir>`: measure, appraise, and advance the
+  reference if and only if every command exited cleanly and the nonces and
+  signature held. Anchoring is reported and not required. The blessing's
+  `rests_on` names the appraisal. `bless` refuses a promote's run that has no
+  such appraisal, so `provision` no longer works on a promote.
+- `cvm-ledger in-sync <promote chain>`: `CodegenInSync` as a comparison of
+  stored packages, printed, exit 0 when every input the reference run read is
+  the currently blessed one. Added because a reference cannot be re-appraised
+  against itself. Not yet a ledger record.
+- The promote records HAMR's two reports as bytes. The anchoring judgment no
+  longer measures them: about 2 MB of evidence and golden exhausts the
+  evidence tools' default heap, and with `CML_HEAP_SIZE=4096
+  CML_STACK_SIZE=2048` one appraisal takes about 90 s.
+- The isolette scenes run the promote before the model is blessed, show a
+  failed HAMR run not advancing, and show `in-sync` turning true when the
+  administrator blesses afterwards, with no second run.
+- Not in step 2: the audit of a promote's arguments against the instance
+  file (decision 16) and the instance file itself; both need the tools of
+  step 4. The pipeline party is a note on the blessing, not a key.
 
 ## Not yet decided
 

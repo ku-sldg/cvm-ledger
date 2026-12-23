@@ -19,6 +19,8 @@ cvm-ledger measure   <protocol-dir> [--no-publish [-o <bundle-dir>]]
 cvm-ledger publish   <bundle-dir>
 cvm-ledger bless     <bid> [--note ...] [--supersedes <bid>...]
 cvm-ledger provision <protocol-dir> [--note ...]
+cvm-ledger promote   <protocol-dir> [--note ...]
+cvm-ledger in-sync   <promote-chain>
 cvm-ledger appraise  <bid> [--against [<chain>=]<bid>|blessing/<bid>]... [--strict] [--no-publish [-o <bundle-dir>]]
 cvm-ledger attest    <protocol-dir> [--against ...]... [--strict]
 cvm-ledger show      <bid>
@@ -39,7 +41,10 @@ verdict), `anchored` (every target matched its head), `protocol` and `stack`
 against that head). A run is *accepted* when its integrity, results and
 anchoring held, and *passed* when every class did; the exit code follows
 the first, or the second with `--strict`. What a promote itself writes is
-measured under a recording id and judged against nothing.
+measured under a recording id and judged against nothing. `promote` runs a
+command that writes and advances its reference if and only if the command
+exited cleanly: it does not wait for its inputs to be blessed, and `in-sync`
+compares afterwards what the reference run read with the blessed inputs.
 Without an ontology, one reference supplies everything, as before.
 `examples/isolette` runs this end to end.
 

@@ -1,5 +1,5 @@
 {
   "id": "promote/hamr.codegen",
   "ontology": "../../artifacts.yaml",
-  "description": "Promote: the model, the libraries and the tool, then HAMR codegen in place, then what it generated; one signature. Inputs are judged against their bless/ heads; outputs are recorded, not judged."
+  "description": "Promote: the model, the libraries and the tool, then HAMR codegen in place, then what it generated; one signature. It becomes the reference when HAMR exits cleanly, and on nothing else: whether its inputs were blessed is reported, not required. Outputs are recorded, not judged."
 }

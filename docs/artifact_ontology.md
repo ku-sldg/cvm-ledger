@@ -334,6 +334,12 @@ isolette with the real CVM:
   value read from the chain its artifact names;
 - the verdict read apart into `result`, `anchored`, `protocol` and `stack`;
 - recording ids, and the guard that confines them;
+- `promote`: a command that writes is run, appraised and advanced if and only
+  if it exited cleanly, the blessing naming the appraisal it rests on; `bless`
+  refuses a promote's run otherwise. Not gated on blessed inputs;
+- `in-sync`: the comparison of what a reference run read with the blessed
+  inputs, printed and not yet recorded;
+- HAMR's two reports recorded as bytes by the promote;
 - a measurement archiving the declarations it ran under.
 
 What these decisions replace in it:
@@ -342,12 +348,10 @@ What these decisions replace in it:
 |---|---|
 | one per-project file with kinds, components and locations | the specification and the instance file (§2) |
 | the protocol author blesses a measurement of each judgment protocol; `protocol` compares a run with that blessed run | one acceptance per family; conformance to the template, checked by a tool (§6) |
-| the example blesses a code-generation run only when its inputs are anchored | advanced on a clean exit only (§7) |
 | developer code declared blessed | recorded (§3.1) |
 | the woven regions as a view of a hashed file | the file as bytes, judged by a region-aware companion (§5) |
 | targets are measured artifacts only | views allowed (§3.4) |
 | `{c}` over one hand-written list, in artifact ids only | families one per kind, over the instance file's lists (§3.4) |
-| the two HAMR reports hashed | archived as bytes (§4) |
 
 Not built: the tools of §6, the region-aware companions, offline judgments
 including `Complete`, the audit command, the stack's own chains, per-party
@@ -356,15 +360,27 @@ running example still reads; they follow the earlier design.
 
 ## 11. Open
 
-- **A protocol's arguments depend on a run's own output.** The files a
-  code-generation run must record are known only from the report that run
-  writes, and the instance file is derived after it. Concretizing the
-  promote's protocol beforehand, from the previous instance file, is wrong
-  whenever the architecture changed. Three ways out: two runs (generate,
-  derive, then record); re-running until the instance file is stable; or
-  measuring ASPs that take their file list from the instance file at
-  measurement time, which also keeps file lists out of every protocol's
-  arguments. Not decided.
+- **A protocol's arguments depend on a run's own output: decided.** The
+  files a code-generation run must record are known only from the report
+  that run writes. File lists stay explicit arguments, filled from the
+  instance file, and the conformance tool audits the arguments the CVM
+  recorded against the instance file measured in the promote. A promote is
+  concretized from the previous instance file; if its arguments do not match
+  the instance file that same run recorded, it is nonconforming, does not
+  become the reference, and is rerun. Kept in mind as later hardening: the
+  list passed to later protocols as initial evidence, which prevents where
+  this detects.
+- **Large artifacts as bytes.** The codegen report is about 700 KB. Recorded
+  once by the promote it costs nothing noticeable. Anchored by bytes in a
+  judgment, beside its golden, it exceeds the evidence tools' default CakeML
+  heap, and with a larger heap one appraisal takes about 90 seconds. So the
+  reports are recorded by the promote and not measured again. The region-aware
+  comparisons are over files of tens of kilobytes and are unaffected, but the
+  limit is close enough to matter for larger models.
+- **A reference cannot be re-appraised.** The ledger refuses to judge a bundle
+  against itself, and a promote's run that is the reference reads its
+  configuration from its own chain. "Is the reference run in sync" is
+  therefore the offline comparison, not a re-appraisal.
 - **A contract can reach into another file.** In the isolette, the contracts
   of three components use definitions from `GUMBO_Library.sysml`, by the
   attestation report. A `CompContracts` view may need several parents.

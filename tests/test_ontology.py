@@ -6,13 +6,13 @@ import pytest
 
 from cvm_ledger import cli
 from cvm_ledger.appraise import (ANCHORING, INTEGRITY, MISSING_GOLDEN_B64, PROTOCOL, RECORDED, RESULT, STACK, accepted, appraise, attest,
-                                 classify, inject_goldens, missing_golden, resolve_goldens)
+                                 classify, in_sync, inject_goldens, missing_golden, resolve_goldens)
 from cvm_ledger.common import LedgerError
 from cvm_ledger.config import LedgerConfig
 from cvm_ledger.cvm import ProtocolDir
 from cvm_ledger.ledger import FileLedger
 from cvm_ledger.ontology import Ontology, OntologyError
-from cvm_ledger.prov import bless
+from cvm_ledger.prov import bless, promote
 from cvm_ledger.runs import fetch_package, publish_measurement, run_measurement
 from cvm_ledger.sync import Ingest, sync
 
@@ -248,6 +248,59 @@ def test_a_promote_is_judged_on_its_inputs_and_its_outputs_are_recorded(tmp_path
     m5 = measure(ledger, config, promote, drift={"Spec/b"})
     a5, comps5 = appraise(SynthClient(drift={"Spec/b"}), ledger, config, summ, m5.bid)
     assert not accepted(comps5, classify(ledger, m5.bid, comps5)) and not a5.verdict.anchored
+
+
+def test_a_promote_advances_on_a_clean_exit_and_on_nothing_else(tmp_path, config, ledger):
+    sanction(tmp_path, ledger, config, targets=["Spec/a", "Tool/tool"])  # Spec/b was never blessed
+    p = proto(tmp_path, "promote/tool.gen", PROMOTE, recorded=["Gen/x"])
+    summ = FakeSummarizer()
+    # a run cannot be blessed by hand before anything shows it exited cleanly
+    m0 = measure(ledger, config, p)
+    with pytest.raises(LedgerError, match="becomes the reference only when its commands exited cleanly"):
+        bless(ledger, config, m0.bid)
+    # inputs that are not blessed, and one that drifted, do not hold it back: anchored is reported, not required
+    m, a, comps, blessing = promote(SynthClient(drift={"Spec/a"}), ledger, config, summ, p)
+    assert (a.verdict.result, a.verdict.anchored) == ("clean", False)
+    assert blessing is not None and blessing.rests_on == [a.bid] and ledger.head_blessing("promote/tool.gen").bundle_bid == m.bid
+    # a command that fails: the run is recorded, the reference stays
+    m2, a2, comps2, blessing2 = promote(SynthClient(drift={"tool.gen.result"}), ledger, config, summ, p)
+    assert a2.verdict.result == "failed" and blessing2 is None and ledger.head_blessing("promote/tool.gen").bundle_bid == m.bid
+    with pytest.raises(LedgerError, match="becomes the reference only when"):
+        bless(ledger, config, m2.bid)
+    # sanctioned is a comparison made afterwards: the run read a drifted Spec/a and a Spec/b nobody blessed
+    sync = {t: (head is not None, eq) for t, _c, head, eq in in_sync(ledger, "promote/tool.gen")}
+    assert sync == {"Spec/a": (True, False), "Spec/b": (False, False), "Tool/tool": (True, True)}
+    # blessing may follow: once the bytes the run read are blessed, it is in sync with no second run
+    provision(ledger, config, proto(tmp_path, "bless/Spec/a", ["Spec/a"]), drift={"Spec/a"})
+    provision(ledger, config, proto(tmp_path, "bless/Spec/b", ["Spec/b"]))
+    assert all(eq for _t, _c, _h, eq in in_sync(ledger, "promote/tool.gen")) and ledger.head_blessing("promote/tool.gen").bundle_bid == m.bid
+    with pytest.raises(LedgerError, match="has no reference run"):
+        in_sync(ledger, "promote/tool.none")
+    # only a promote can be promoted
+    with pytest.raises(LedgerError, match="is not a promote"):
+        promote(SynthClient(), ledger, config, summ, judge(tmp_path))
+
+
+def test_cli_promote_reports_and_exits_by_the_advance(tmp_path, config, ledger, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_summarizer", lambda: FakeSummarizer())
+    monkeypatch.setenv("CVM_LEDGER_DIR", config.ledger_dir)
+    monkeypatch.setenv("CVM_LEDGER_STATE_DIR", config.state_dir)
+    monkeypatch.setenv("CVM_LEDGER_VERIFY_KEY", "/nonexistent.pem")
+    p = proto(tmp_path, "promote/tool.gen", PROMOTE, recorded=["Gen/x"])
+    monkeypatch.setattr(cli, "_client", lambda: SynthClient())
+    assert cli.main(["promote", p.path]) == 0  # nothing is blessed yet: it advances all the same
+    out = capsys.readouterr().out
+    assert "verdict: accepted (" in out and "result clean; not anchored" in out and "(not counted) [anchoring] Spec/a, Spec/b, Tool/tool" in out
+    assert "reference of promote/tool.gen advanced: blessing/" in out
+    monkeypatch.setattr(cli, "_client", lambda: SynthClient(drift={"tool.gen.result"}))
+    assert cli.main(["promote", p.path]) == 1
+    out = capsys.readouterr().out
+    assert "verdict: FAIL" in out and "[result] tool.gen.result" in out and "not advanced" in out
+    assert cli.main(["in-sync", "promote/tool.gen"]) == 1  # the reference stands; nothing it read is blessed
+    out = capsys.readouterr().out
+    assert "NOT in sync (0 of 3 inputs" in out and "Spec/a: bless/Spec/a has no head" in out
+    assert cli.main(["provision", p.path]) == 2  # measure-then-bless is not how a promote advances
+    assert "becomes the reference only when" in capsys.readouterr().err
 
 
 def test_recording_is_for_a_promotes_own_outputs_and_nothing_else(tmp_path, config, ledger):

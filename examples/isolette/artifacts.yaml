@@ -49,7 +49,7 @@ kinds:
   SysModel:       {content: bytes,      established: blessed,   by: administrator}
   Tool:           {content: digest,     established: blessed,   by: administrator}
   SysLib:         {content: digest-map, established: blessed,   by: administrator}
-  CodegenReport:  {content: digest,     established: generated, by: hamr.codegen}
+  CodegenReport:  {content: bytes,      established: generated, by: hamr.codegen}
   GenCode:        {content: digest-map, established: generated, by: hamr.codegen}
   CompImpls:      {content: digest-map, established: blessed,   by: developer}
   CompTests:      {content: digest-map, established: blessed,   by: developer}
@@ -83,7 +83,7 @@ artifacts:
   # ---- what HAMR generates and owns: everything under hamr/microkit it overwrites
   CodegenReport:       {at: "project:hamr/microkit/reporting/codegen_report_sysml.json"}
   Attestation/report:  {at: "project:hamr/microkit/attestation/sysml_attestation_report.json",
-                        content: digest, established: generated, by: hamr.codegen}
+                        content: bytes, established: generated, by: hamr.codegen}
   GenCode/system:      {at: {files: ["project:hamr/microkit/microkit.system",
                                      "project:hamr/microkit/monitor.microkit.system"]}}
   GenCode/data:        {at: {tree: "project:hamr/microkit/crates/data/src"}}

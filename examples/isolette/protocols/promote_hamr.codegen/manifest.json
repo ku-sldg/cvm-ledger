@@ -6,15 +6,15 @@
     "hashfile_many_appr",
     "magic_appr",
     "readfile",
-    "record_hashfile",
     "record_hashfile_many",
+    "record_readfile",
     "run_command_hamr",
     "run_command_hamr_appr",
     "sig",
     "sig_appr"
   ],
   "ASP_FS_MAP": {
-    "record_hashfile": "hashfile",
+    "record_readfile": "readfile",
     "record_hashfile_many": "hashfile_many"
   },
   "POLICY": []
