@@ -23,6 +23,7 @@ cvm-ledger promote   <protocol-dir> [--note ...] [--check <command>]
 cvm-ledger in-sync   <promote-chain>
 cvm-ledger concretize --spec <dir> --instance <file> [--root <name>=<path>]... -o <dir>
 cvm-ledger conforms  <bid> | <protocol-dir> --instance <file>
+cvm-ledger audit     <appraisal-bid> [--target <id>]... [--clause <name>] [--out <dir>] [--json]
 cvm-ledger appraise  <bid> [--against [<chain>=]<bid>|blessing/<bid>]... [--strict] [--no-publish [-o <bundle-dir>]]
 cvm-ledger attest    <protocol-dir> [--against ...]... [--strict]
 cvm-ledger show      <bid>
@@ -41,7 +42,9 @@ its kind names, `bless/<artifact>` or `promote/<tool>.<command>`; a kind
 declared recorded, and what a promote itself writes, is measured under a
 recording id and judged against nothing. A view, a region of a file, is
 measured as the whole file and judged on the region only, by a region-aware
-companion (asp-libs `region_appr`) that names the clauses that differ. The record reads the verdict
+companion (asp-libs `region_appr`) that names the clauses that differ.
+`audit` walks from an appraisal to the bytes on both sides of every target
+and the blessing behind each reference, from the ledger alone. The record reads the verdict
 apart: `result` (the tool's own verdict), `anchored` (every target matched
 its reference), `stack` (the CVM's and ASPs' digests against the blessed
 primitives), and `protocol`, which is not the CVM's verdict but the

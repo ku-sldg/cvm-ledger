@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -16,9 +17,11 @@ from .common import LedgerError
 from .config import CvmConfig, LedgerConfig
 from .cvm import CvmError, CvmSubprocessClient, ProtocolDir
 from .ledger_immudb import open_ledger
+from .audit import Audit, RegionCut, audit, clause_text, cut_rule, extract
 from .conformance import Conformance, check_bundle as conformance_of, check_directory
 from .plan import chains, concretize
 from .prov import bless, promote, show
+from .runs import fetch_package
 from .spec import Instance, Specification
 from .runs import publish_measurement, run_measurement
 from .summarizer import Component, VerifiedSummarizer, overall
@@ -210,6 +213,91 @@ def cmd_conforms(args) -> int:
     return EXIT_OK if conf.status == "conforms" else EXIT_FAILED_VERDICT
 
 
+def _cutter() -> RegionCut:
+    return RegionCut(os.path.join(CvmConfig().asp_bin, "region_cut"))
+
+
+def print_audit(a: Audit) -> None:
+    r = a.reading
+    print(f"audit of {a.appraisal[:19]}… judging {a.judged[:19]}… ({a.chain})")
+    print(f"  recorded reading: {'passed' if r['passed'] else 'not passed'}; result {r['result']}; "
+          f"{'anchored' if r['anchored'] else 'not anchored'}; protocol {r['protocol']}; stack {r['stack']}")
+    for t in a.targets:
+        print(f"\n{t.target}: {t.verdict}" + ("" if t.consistent else "   ** INCONSISTENT with the record **"))
+        if t.judged:
+            print(f"  judged      {t.judged.bundle[:19]}… slot {t.judged.slot}  sha256 {t.judged.sha256[:12]}… ({t.judged.size} bytes)")
+        ref = t.reference
+        if ref:
+            print(f"  reference   {ref.bundle[:19]}… slot {ref.slot}  sha256 {ref.sha256[:12]}… ({ref.size} bytes)")
+            print(f"              the reference of {ref.chain}" + (f", blessed {ref.blessed_at} by key {ref.blessed_by[:19] or '(none)'}" if ref.source == "blessing" else ", named by --against")
+                  + (f': "{ref.note}"' if ref.note else ""))
+            for bid in ref.rests_on:
+                print(f"              which rests on appraisal bundle/{bid[:12]}…")
+            print(f"              the appraisal's signed request carries this golden: {'yes' if ref.in_request else 'NO'}")
+        if t.region:
+            g = t.region
+            where = ", ".join(f"{k} {v}" for k, v in g.arguments.items())
+            print(f"  region      {g.rule}" + (f" ({where})" if where else "") + f" of {g.of}")
+            if not g.reference_has_region:
+                print("              the reference holds no such region")
+            differing = {c: how for c, how in g.clauses.items() if how != "equal"}
+            off = {n: how for n, how in g.regions.items() if how not in ("equal", "differs")}
+            print(f"              {len(g.clauses) - len(differing)} of {len(g.clauses)} clauses equal" + (f" in {len(g.regions)} regions" if len(g.regions) > 1 else ""))
+            for c, how in differing.items():
+                print(f"              {c}: {how}")
+            for n, how in off.items():
+                print(f"              region {n}: {how}")
+            for n in g.outside_clause:
+                print(f"              region {n}: differs outside any clause")
+        elif t.equal is not None:
+            print(f"  bytes       {'equal' if t.equal else 'different'}")
+            for path, how in list(t.paths.items())[:10]:
+                print(f"              {path}: {how}")
+        for tr in t.translated:
+            if not tr.read_by_promote:
+                print(f"  translated  the reference run of {tr.chain} ({tr.promote[:21]}…) did not read {t.region.of}")
+            else:
+                print(f"  translated  the reference run of {tr.chain} ({tr.promote[:21]}…) read "
+                      + ("this same region" if tr.same else "a DIFFERENT version of this region: " + ", ".join(f"{c} {how}" for c, how in tr.clauses.items())))
+        for n in t.notes:
+            print(f"  note        {n}")
+        if t.reason and not t.region and not t.paths:
+            print(f"  reason      {readable(t.reason)}")
+    print(f"\n{'the evidence holds for every audited target' if a.holds else 'the evidence does NOT hold for every audited target'}")
+
+
+def cmd_audit(args) -> int:
+    ledger = open_ledger(LedgerConfig())
+    cutter = _cutter()
+    a = audit(ledger, args.bid, cutter, args.target or None)
+    if args.json:
+        print(json.dumps(a.model_dump(mode="json"), indent=1))
+        return EXIT_OK if a.holds else EXIT_FAILED_VERDICT
+    print_audit(a)
+    if args.clause:  # the clause itself, as each stored copy has it
+        from .appraise import measured_args, specification_of
+        judged_rec, payload, _s = fetch_package(ledger, a.judged.split("/", 1)[1])
+        spec, measured = specification_of(ledger, judged_rec), measured_args(payload[1])
+        for t in a.targets:
+            if t.region is None or args.clause not in t.region.clauses or not t.reference:
+                continue
+            rule = cut_rule(spec, t.target, measured.get(t.target) or {})
+            for label, side in (("judged", t.judged), ("reference", t.reference)):
+                lines = clause_text(ledger, cutter, side, rule, args.clause)
+                print(f"\n--- {t.target}: {args.clause}, as {label} ({side.bundle[:19]}…)")
+                print("\n".join(lines) if lines is not None else "(this copy has no such clause)")
+    if args.out:  # both copies of each audited target, as files
+        os.makedirs(args.out, exist_ok=True)
+        for t in a.targets:
+            for label, side in (("judged", t.judged), ("reference", t.reference)):
+                if side is not None:
+                    path = os.path.join(args.out, f"{t.target.replace('/', '_')}.{label}")
+                    with open(path, "wb") as f:
+                        f.write(extract(ledger, side))
+                    print(f"wrote {path}")
+    return EXIT_OK if a.holds else EXIT_FAILED_VERDICT
+
+
 def cmd_in_sync(args) -> int:
     rows = in_sync(open_ledger(LedgerConfig()), args.chain)
     stale = [r for r in rows if not r[3]]
@@ -344,6 +432,15 @@ def build_parser() -> argparse.ArgumentParser:
     cf.add_argument("what", help="a measurement bid, or with --instance a protocol directory")
     cf.add_argument("--instance", help="the instance file to check a protocol directory against")
     cf.set_defaults(fn=cmd_conforms)
+
+    au = sub.add_parser("audit", help="for an appraisal: each target's judged bytes, its reference and the blessing behind it; "
+                                      "for a view, each clause on both sides. Reads the ledger only")
+    au.add_argument("bid", help="an appraisal bid")
+    au.add_argument("--target", action="append", help="only this target (repeatable; default: every judged target)")
+    au.add_argument("--clause", help="also print this clause as each stored copy has it, e.g. 'case REQ_1'")
+    au.add_argument("--out", metavar="DIR", help="also write both copies of each audited target to DIR")
+    au.add_argument("--json", action="store_true", help="the audit as JSON")
+    au.set_defaults(fn=cmd_audit)
 
     ins = sub.add_parser("in-sync", help="compare what a promote's reference run read with the currently blessed inputs (no CVM run)")
     ins.add_argument("chain", help="promote/<tool>.<command>")

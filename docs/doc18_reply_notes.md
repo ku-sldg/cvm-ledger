@@ -464,6 +464,29 @@ Departures and limits, for Adam to know:
 - Adam's uncommitted asp-libs work (`hashfile_many`'s `exclude`, the `.bak`
   key) is untouched and uncommitted on the new branch.
 
+## Step 6 of the update, as built (2026-12-22)
+
+- **`cvm-ledger audit <appraisal-bid>`** (`cvm_ledger/audit.py`), decision
+  12. Reads the ledger only. Per target: the judged slot and the reference
+  slot with digests; the chain the reference belongs to and the blessing
+  behind it (date, key fingerprint, note, and for a promote the appraisal it
+  rests on); a check that the golden in the appraisal's archived request is
+  that reference slot; for a file set, the paths that differ; for a view,
+  every region and clause on both sides, and whether cutting again agrees
+  with the record. `--target`, `--clause` (the clause as each copy has it),
+  `--out DIR` (both copies as files), `--json`. Exit 0 when the evidence
+  holds for every audited target.
+- **The cutter is shared**, as decision 12 asked: `audit` runs asp-libs'
+  `region_cut`, built from the same library as the two companions. Each
+  region rule of `protocols.yaml` names its `cut` mode.
+- **The middle link of "derives from a blessed specification"** is computed
+  here: for a view of a blessed file, whether each code-generation run the
+  appraisal relies on read that same region (the third condition of the
+  alignment judgment). It is a finding of the audit, not a field of any
+  verdict; recording it is `Complete`'s job (step 7).
+- Scene 8 of the isolette runs the audit on a passing alignment, a weakened
+  contract clause and a hand edit inside a marker region.
+
 ## Not yet decided
 
 Nothing from John's document. The walk-through covered §8.6 Q1–Q5 and gaps

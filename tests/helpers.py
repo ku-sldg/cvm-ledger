@@ -136,6 +136,35 @@ def read_key(sp, key):
     return sp.args.get("view_of") or key
 
 
+REGION = b"|region:"
+
+
+def region_of(data):
+    """The synthetic region of a file's bytes: what follows the marker, else its first version."""
+    return data.split(REGION, 1)[1] if REGION in data else b"v1"
+
+
+def read_value(sp, key, drift=()):
+    """The bytes a slot reads. A file has one region, apart from the rest of
+    it: `region:<file>` in `drift` changes the region wherever that file is
+    read, and a view's own id in `drift` changes it as that view reads it."""
+    parent = read_key(sp, key)
+    value = measured_value(parent, drift)
+    return value + REGION + b"v2" if f"region:{parent}" in drift or (parent != key and key in drift) else value
+
+
+class FakeCutter:
+    """The region cutter over synthetic bytes: one region R with one clause, `case C1`."""
+
+    def cut(self, rule, data):
+        return [] if data == bytes(32) else [{"name": "R", "clauses": [["case C1", [region_of(data).decode()]]]}]
+
+    def diff(self, rule, current, reference):
+        if region_of(current) == region_of(reference):
+            return []
+        return [{"region": "R", "status": "differs", "clauses": {"case C1": "differs"}, "outside_clause": False}]
+
+
 def fake_digest(doc):
     """The synthetic CVM's prov:input value for a request document, and the fake tool's digest of it."""
     return hashlib.sha256(canonical_json(doc)).digest()
@@ -171,7 +200,7 @@ def fill_rawev(et, session, nonces, drift=(), binding=None, inputs=None, judged_
             elif key in (inputs or {}):
                 raw.append(inputs[key])
             else:
-                raw.append(measured_value(read_key(sp, key), drift))
+                raw.append(read_value(sp, key, drift))
     return [{"RawEv": [base64.b64encode(b).decode() for b in raw]}, et]
 
 
@@ -182,11 +211,11 @@ def verdict_bytes(sp, drift=(), nonces=None, judged_inputs=None):
     if sp.asp in ("sig_appr", "magic_appr"):
         return b""
     golden = sp.args.get("golden_b64")
-    if sp.asp.endswith("_region_appr"):  # a region companion: the file outside the region does not matter; `drift` names a changed region
+    if sp.asp.endswith("_region_appr"):  # a region companion: only the region of the two copies is compared
         if not golden or base64.b64decode(golden) == bytes(32):
             return b'{"mismatch": "no-reference-region", "kind": "synthetic"}'
-        region = {"region": "R", "status": "differs", "clauses": {"case C1": "differs"}, "outside_clause": False}
-        return json.dumps({"mismatch": "regions", "kind": "synthetic", "regions": [region]}).encode() if sp.args.get("asp_targid") in drift else b""
+        diffs = FakeCutter().diff(None, read_value(sp, sp.args.get("asp_targid"), drift), base64.b64decode(golden))
+        return json.dumps({"mismatch": "regions", "kind": "synthetic", "regions": diffs}).encode() if diffs else b""
     if str(sp.args.get("asp_targid", "")).endswith(".result"):  # a live appraiser: the tool's exit, whatever the golden
         return b"exit 1" if sp.args["asp_targid"] in drift else b""
     if sp.asp == CHECK_NONCE_ASP:
@@ -195,7 +224,7 @@ def verdict_bytes(sp, drift=(), nonces=None, judged_inputs=None):
         return b"no golden"
     judged = sp.args.get("_judged_asp", "")
     key = component_id(judged, sp.args) or judged
-    actual = (judged_inputs or {}).get(key) or measured_value(read_key(sp, key), drift)
+    actual = (judged_inputs or {}).get(key) or read_value(sp, key, drift)
     return b"" if base64.b64decode(golden) == actual else b"mismatch"
 
 

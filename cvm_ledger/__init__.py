@@ -17,6 +17,7 @@ from .appraise import accepted, appraise, attest, classify, in_sync, inject_gold
 from .spec import Instance, SpecError, Specification
 from .plan import Plan, concretize, plan
 from .conformance import Conformance, check_bundle as conformance_of
+from .audit import Audit, RegionCut, audit
 from .summarizer import Component, EvidenceTypeMismatch, IllTypedTerm, Summarizer, VerifiedSummarizer, check_evidence_type, check_term_typed
 from .runs import fetch_package, ledger_protocol, measurement_request, measurement_term, publish_measurement, run_measurement
 from .ledger import (

@@ -25,13 +25,14 @@ always-pass:   magic_appr
 # the evidence and from the parent's reference with the same code in the
 # same run, and compares only that. A refusal is a JSON object naming the
 # regions and clauses that differ. `args` are what locates the region, filled
-# from the view's entry in the instance file.
+# from the view's entry in the instance file. `cut` is the mode of
+# `region_cut`, the same cutter as a command, which `cvm-ledger audit` uses.
 regions:
   hamr-markers:           # the text between each `// BEGIN MARKER <name>` and `// END MARKER <name>`;
-    {read-as: read_woven, binary: readfile, companion: marker_regions_appr}       # clauses at `// assume|guarantee|case <id>`
+    {read-as: read_woven, binary: readfile, companion: marker_regions_appr, cut: markers}   # clauses at `// assume|guarantee|case <id>`
   gumbo-block:            # the `language "GUMBO" /*{ … }*/` block of one part definition, found by content;
     {read-as: read_contract, binary: readfile, companion: gumbo_region_appr,      # clauses at their declarations
-     args: {part_def: "{part_def}"}}
+     cut: gumbo, args: {part_def: "{part_def}"}}
   hamr-directive-comment: # the `//@ HAMR:` lines at the head of the file
     {status: to build}
 

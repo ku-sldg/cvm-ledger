@@ -1,14 +1,16 @@
 """The specification, the instance file, the concretizer, conformance, and appraisal under them."""
 
 import json
+import os
 
 import pytest
 
 from cvm_ledger import cli
 from cvm_ledger.appraise import ANCHORING, INTEGRITY, RECORDED, RESULT, STACK, accepted, appraise, attest, classify, in_sync
 from cvm_ledger.appraise import resolve_goldens
+from cvm_ledger.audit import RegionCut, audit, clause_text, cut_rule
 from cvm_ledger.common import LedgerError
-from cvm_ledger.config import LedgerConfig
+from cvm_ledger.config import CvmConfig, LedgerConfig
 from cvm_ledger.conformance import check_bundle, check_directory
 from cvm_ledger.cvm import ProtocolDir
 from cvm_ledger.ledger import FileLedger
@@ -18,7 +20,7 @@ from cvm_ledger.runs import fetch_package, publish_measurement, run_measurement
 from cvm_ledger.spec import Instance, SpecError, Specification
 from cvm_ledger.sync import Ingest, check_bundle as check_record, sync
 
-from helpers import FakeSummarizer, SynthClient
+from helpers import FakeCutter, FakeSummarizer, SynthClient
 
 ARTIFACTS = """
 roots: [project, assurance]
@@ -37,7 +39,7 @@ tools:
   tool:
     at: "project:bin/tool"
     commands:
-      gen:   {run: [tool, gen, "{mode}", "project:spec:assurance:."], reads: [Spec], writes: [Gen, Instance, Impl.part]}
+      gen:   {run: [tool, gen, "{mode}", "project:spec:assurance:."], reads: [Spec, Model], writes: [Gen, Instance, Impl.part]}
       check: {run: [tool, check], reads: [Spec]}
       "verify/{c}": {one-per: Impl, run: [tool, verify, "{crate}"], reads: ["Impl/{c}"]}
 """
@@ -47,8 +49,8 @@ measure:
   bytes:  {asp: readfile, companion: goldenbytes_appr, recording: record_readfile}
 always-pass: magic_appr
 regions:
-  part:    {read-as: read_part, binary: readfile, companion: part_region_appr}
-  block:   {read-as: read_block, binary: readfile, companion: block_region_appr, args: {part_def: "{part_def}"}}
+  part:    {read-as: read_part, binary: readfile, companion: part_region_appr, cut: markers}
+  block:   {read-as: read_block, binary: readfile, companion: block_region_appr, cut: gumbo, args: {part_def: "{part_def}"}}
   unbuilt: {status: to build}
 run:
   tool: {asp: run_tool, companion: run_tool_appr}
@@ -188,7 +190,7 @@ def test_the_kind_decides_how_an_id_is_read_and_where_its_golden_is(tmp_path):
     ("  Spec:      {per: file, content: digest, established: blessed, by: administrator,", "  Spec:      {per: file, content: digest, established: blessed, by: nobody,", "not a declared party"),
     ("content: bytes, established: recorded", "content: text, established: recorded", "content is 'text'"),
     ("view-of: Model, region: block}", "view-of: Spec, region: block}", "a region is cut from bytes"),
-    ("reads: [Spec], writes", "reads: [Nope], writes", "of no kind"),
+    ("reads: [Spec, Model], writes", "reads: [Nope], writes", "of no kind"),
 ])
 def test_a_malformed_specification_is_refused(old, new, error):
     assert old in ARTIFACTS
@@ -204,7 +206,7 @@ def test_a_projects_chains_and_plans_come_from_templates_and_the_instance_file(t
     assert chains(pr.spec, pr.inst) == ["bless/Spec/a", "bless/Spec/b", "bless/Model/m", "bless/Tool/tool", "promote/tool.gen", "judge/Check",
                                         "judge/GenAnchored", "judge/Verified/a1", "judge/Aligned/a1"]  # Later has no protocol; b2 has no Impl
     p = plan(pr.spec, pr.inst, "promote/tool.gen")
-    assert [(s.asp, s.target) for s in p.steps] == [("hashfile", "Spec/a"), ("hashfile", "Spec/b"), ("hashfile", "Tool/tool"),
+    assert [(s.asp, s.target) for s in p.steps] == [("hashfile", "Spec/a"), ("hashfile", "Spec/b"), ("readfile", "Model/m"), ("hashfile", "Tool/tool"),
                                                     ("run_tool", "tool.gen.result"), ("record_hashfile", "Gen/x"), ("record_readfile", "Instance"),
                                                     ("record_readfile", "Impl/a1.part")]  # the file a view is cut from, recorded whole
     args = {s.target: s.args for s in p.steps}
@@ -387,6 +389,83 @@ def test_a_view_with_no_reference_is_refused_not_passed(tmp_path, config, ledger
     assert (missing["bless/Model/m"], missing["promote/tool.gen"]) == (["Contract/a1"], ["Impl/a1.part"])
 
 
+# ── audit ────────────────────────────────────────────────────────────────────
+
+
+def test_an_audit_walks_from_a_verdict_to_both_copies_and_the_blessing_behind_the_reference(tmp_path, config, ledger):
+    pr = Project(tmp_path)
+    pr.concretize()
+    heads = sanction(ledger, config, pr)
+    pm, pa, _c, blessing, _why = promote(pr.client(), ledger, config, SUMM, pr.proto("promote/tool.gen"))
+    m, a, _ = attest(pr.client(), ledger, config, SUMM, pr.proto("judge/Aligned/a1"))
+    au = audit(ledger, a.bid, FakeCutter())
+    assert au.holds and (au.judged, au.chain) == (f"bundle/{m.bid}", "judge/Aligned/a1") and au.reading["anchored"] is True
+    t = {x.target: x for x in au.targets}
+    assert set(t) == {"Contract/a1", "Impl/a1.part", "Tool/tool"}
+    c = t["Contract/a1"]  # a view of a blessed file: judged as its own slot, against the blessed file's
+    assert (c.judged.bundle, c.judged.slot) == (f"bundle/{m.bid}", "Contract/a1")
+    assert (c.reference.bundle, c.reference.slot, c.reference.chain) == (f"bundle/{heads['bless/Model/m'].bid}", "Model/m", "bless/Model/m")
+    assert c.reference.in_request and c.reference.source == "blessing" and c.verdict == "passed" and c.consistent
+    assert (c.region.rule, c.region.of, c.region.arguments, c.region.clauses) == ("block", "Model/m", {"part_def": "A_i"}, {"case C1": "equal"})
+    # the code-generation run this appraisal relies on read the same contract
+    assert [(x.promote, x.chain, x.same) for x in c.translated] == [(f"blessing/{pm.bid}", "promote/tool.gen", True)]
+    w = t["Impl/a1.part"]  # a generated view: against its slot in the promote, whose blessing names the appraisal it rests on
+    assert (w.reference.bundle, w.reference.chain, w.reference.rests_on) == (f"bundle/{pm.bid}", "promote/tool.gen", [pa.bid]) and not w.translated
+    assert t["Tool/tool"].equal is True and t["Tool/tool"].region is None
+    with pytest.raises(LedgerError, match="an audit starts from an appraisal"):
+        audit(ledger, m.bid, FakeCutter())
+    with pytest.raises(LedgerError, match="is not a target of"):
+        audit(ledger, a.bid, FakeCutter(), ["Spec/a"])
+
+
+def test_an_audit_of_a_refusal_points_at_the_clause_and_at_both_copies(tmp_path, config, ledger):
+    pr = Project(tmp_path)
+    pr.concretize()
+    sanction(ledger, config, pr)
+    promote(pr.client(), ledger, config, SUMM, pr.proto("promote/tool.gen"))
+    m, a, _ = attest(pr.client(drift={"Contract/a1"}), ledger, config, SUMM, pr.proto("judge/Aligned/a1"))
+    au = audit(ledger, a.bid, FakeCutter(), ["Contract/a1"])
+    (c,) = au.targets
+    assert not au.holds and c.verdict == "refused" and c.consistent and c.region.clauses == {"case C1": "differs"}
+    assert c.translated[0].same  # the reference run read the blessed contract; it is the working copy that moved
+    spec = Specification.from_archive(ledger.blobs.specification_text(m))
+    rule = cut_rule(spec, "Contract/a1", {"part_def": "A_i"})
+    assert rule == ["gumbo", "A_i"] and cut_rule(spec, "Tool/tool", {}) is None
+    assert clause_text(ledger, FakeCutter(), c.judged, rule, "case C1") == ["v2"] and clause_text(ledger, FakeCutter(), c.reference, rule, "case C1") == ["v1"]
+    assert clause_text(ledger, FakeCutter(), c.judged, rule, "case Nope") is None
+
+
+def test_an_audit_finds_a_contract_the_promote_never_translated(tmp_path, config, ledger):
+    pr = Project(tmp_path)
+    pr.concretize()
+    sanction(ledger, config, pr)
+    promote(pr.client(), ledger, config, SUMM, pr.proto("promote/tool.gen"))
+    # the contract is changed and blessed; no code generation follows
+    provision(ledger, config, pr, "bless/Model/m", drift={"region:Model/m"})
+    m, a, _ = attest(pr.client(drift={"region:Model/m"}), ledger, config, SUMM, pr.proto("judge/Aligned/a1"))
+    assert a.verdict.anchored  # the contract is the blessed one, and the woven code is the promote's
+    au = audit(ledger, a.bid, FakeCutter())
+    c = next(x for x in au.targets if x.target == "Contract/a1")
+    assert c.verdict == "passed" and c.consistent and not au.holds
+    assert [(x.same, x.clauses) for x in c.translated] == [(False, {"case C1": "differs"})]  # the woven code is of another contract
+
+
+@pytest.mark.skipif(not os.path.isfile(os.path.join(CvmConfig().asp_bin, "region_cut")), reason="asp-libs region_cut not built")
+def test_the_real_cutter_names_the_clause():
+    cutter = RegionCut(os.path.join(CvmConfig().asp_bin, "region_cut"))
+    ref = b"fn f() {\n  // BEGIN MARKER ENSURES\n  // case C1\n  a == b,\n  // case C2\n  c == d,\n  // END MARKER ENSURES\n}\n"
+    cur = ref.replace(b"c == d,", b"c != d,").replace(b"fn f()", b"fn g()")
+    assert [(r["name"], [k for k, _l in r["clauses"]]) for r in cutter.cut(["markers"], ref)] == [("ENSURES", ["case C1", "case C2"])]
+    assert cutter.diff(["markers"], ref.replace(b"fn f()", b"fn g()"), ref) == []
+    (d,) = cutter.diff(["markers"], cur, ref)
+    assert (d["region"], d["clauses"]) == ("ENSURES", {"case C2": "differs"})
+    model = b"package M {\n  part def A_i :> T {\n    language \"GUMBO\" /*{\n      compute\n        assume A1 \"r\" :\n          p <= 2;\n    }*/\n  }\n}\n"
+    (d,) = cutter.diff(["gumbo", "A_i"], model.replace(b"p <= 2", b"p <= 3"), model)
+    assert d["clauses"] == {"assume A1": "differs"}
+    with pytest.raises(LedgerError, match="region cutter is not at"):
+        RegionCut("/nonexistent/region_cut").cut(["markers"], ref)
+
+
 # ── conformance ──────────────────────────────────────────────────────────────
 
 
@@ -434,7 +513,7 @@ def test_a_promote_advances_on_a_clean_exit_and_a_conforming_run_and_on_nothing_
     m3, _a, _c, blessing3, why3 = promote(pr.client(), ledger, config, SUMM, p, check=lambda: "the instance file is stale")
     assert blessing3 is None and why3 == "the instance file is stale" and ledger.head_blessing("promote/tool.gen").bundle_bid == m.bid
     # sanctioned is a comparison made afterwards, and blessing may follow
-    assert {t: eq for t, _c, _h, eq in in_sync(ledger, "promote/tool.gen")} == {"Spec/a": False, "Spec/b": False, "Tool/tool": False}
+    assert {t: eq for t, _c, _h, eq in in_sync(ledger, "promote/tool.gen")} == {"Spec/a": False, "Spec/b": False, "Model/m": False, "Tool/tool": False}
     sanction(ledger, config, pr, drift={"Spec/a"})
     assert all(eq for _t, _c, _h, eq in in_sync(ledger, "promote/tool.gen")) and ledger.head_blessing("promote/tool.gen").bundle_bid == m.bid
     with pytest.raises(LedgerError, match="is not a promote"):
@@ -445,7 +524,7 @@ def test_a_promote_whose_arguments_do_not_match_its_own_instance_file_is_rerun(t
     # before any code generation the instance file knows the layout only: the first run records nothing it could be checked against
     pr = Project(tmp_path, generated=False)
     pr.concretize("first")
-    assert [s.target for s in plan(pr.spec, pr.inst, "promote/tool.gen").steps] == ["Spec/a", "Spec/b", "Tool/tool", "tool.gen.result"]
+    assert [s.target for s in plan(pr.spec, pr.inst, "promote/tool.gen").steps] == ["Spec/a", "Spec/b", "Model/m", "Tool/tool", "tool.gen.result"]
     m, a, _c, blessing, why = promote(pr.client(), ledger, config, SUMM, pr.proto("promote/tool.gen"))
     assert a.verdict.result == "clean" and a.verdict.protocol == "unchecked" and blessing is None and "does not conform (unchecked)" in why
     # the instance file derived from that run's reports; the protocol filled in again; the same code generation, recorded in full
@@ -528,9 +607,9 @@ def test_cli_concretizes_promotes_judges_and_checks(tmp_path, config, ledger, mo
     assert cli.main(["promote", p("promote/tool.gen")]) == 0  # nothing is blessed: it advances all the same
     out = capsys.readouterr().out
     assert "verdict: accepted (" in out and "result clean; not anchored; protocol conforms" in out
-    assert "(not counted) [anchoring] Spec/a, Spec/b, Tool/tool" in out and "reference of promote/tool.gen advanced: blessing/" in out
+    assert "(not counted) [anchoring] Spec/a, Spec/b, Model/m, Tool/tool" in out and "reference of promote/tool.gen advanced: blessing/" in out
     assert cli.main(["in-sync", "promote/tool.gen"]) == 1
-    assert "NOT in sync (0 of 3 inputs" in capsys.readouterr().out
+    assert "NOT in sync (0 of 4 inputs" in capsys.readouterr().out
     assert cli.main(["provision", p("promote/tool.gen")]) == 2  # measure-then-bless is not how a promote advances
     assert "becomes the reference only when" in capsys.readouterr().err
     for c in ("bless/Spec/a", "bless/Spec/b", "bless/Model/m", "bless/Tool/tool"):
@@ -542,6 +621,24 @@ def test_cli_concretizes_promotes_judges_and_checks(tmp_path, config, ledger, mo
     assert cli.main(["attest", p("judge/Check"), "--strict"]) == 1  # the stack has no blessed primitives here
     bid = capsys.readouterr().out.splitlines()[0]
     assert cli.main(["conforms", bid]) == 0 and "protocol conforms (instance file of blessing/" in capsys.readouterr().out
+    # audit: from an appraisal to both copies and the blessing behind the reference
+    monkeypatch.setattr(cli, "_cutter", lambda: FakeCutter())
+    assert cli.main(["attest", p("judge/Aligned/a1")]) == 0
+    aligned = capsys.readouterr().out.splitlines()[1]
+    assert cli.main(["audit", aligned, "--clause", "case C1", "--out", str(tmp_path / "copies")]) == 0
+    out = capsys.readouterr().out
+    assert "Contract/a1: passed" in out and "the reference of bless/Model/m, blessed" in out and "1 of 1 clauses equal" in out
+    assert "read this same region" in out and "which rests on appraisal bundle/" in out and "the evidence holds for every audited target" in out
+    assert "--- Contract/a1: case C1, as reference" in out and (tmp_path / "copies" / "Contract_a1.reference").read_bytes() == b"Model/m:v1"
+    monkeypatch.setattr(cli, "_client", lambda: pr.client(drift={"Impl/a1.part"}))
+    assert cli.main(["attest", p("judge/Aligned/a1")]) == 1
+    refused = capsys.readouterr().out.splitlines()[1]
+    assert cli.main(["audit", refused, "--target", "Impl/a1.part"]) == 1
+    out = capsys.readouterr().out
+    assert "Impl/a1.part: refused" in out and "case C1: differs" in out and "does NOT hold" in out
+    assert cli.main(["audit", refused, "--json"]) == 1
+    as_json = {t["target"]: t for t in json.loads(capsys.readouterr().out)["targets"]}
+    assert as_json["Impl/a1.part"]["region"]["clauses"] == {"case C1": "differs"} and as_json["Contract/a1"]["verdict"] == "passed"
     monkeypatch.setattr(cli, "_client", lambda: pr.client(drift={"tool.gen.result"}))
     assert cli.main(["promote", p("promote/tool.gen")]) == 1
     out = capsys.readouterr().out

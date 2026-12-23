@@ -338,18 +338,32 @@ caught, together with the conformance tool deriving the instance data again
 from the archived reports. What is left is a premise: HAMR's reports list
 every component, contract and clause of the model.
 
-**Per-clause audit.** From the bundles it must be possible, for any clause,
-to extract the evidence that it matches and derives from a blessed
+**Per-clause audit.** From the bundles alone it must be possible, for any
+clause, to extract the evidence that it matches and derives from a blessed
 specification, and on a failure to follow a pointer to the evidence that
-shows it. Archived under signatures today: the judged bytes; the expected
-values an appraisal used, inside its archived request and bound by a digest
-under the appraisal's signature; and the identifiers linking an appraisal to
-what it judged, to each reference and to the blessings behind them. To add:
-the clause cutter as one library shared by the companion and the audit; an
-audit command that walks the chain and shows both sides of a clause; a
-refusal that carries clause names and evidence locators; and the comparison
-between the reference run's copy of the model and the blessed copy, at
-clause granularity.
+shows it. `cvm-ledger audit <appraisal>` does this without running the CVM or
+reading the working tree. For each judged target it gives:
+
+- **the judged bytes**: the slot of the judged bundle, with its digest;
+- **the reference bytes**: the slot of the reference bundle the record
+  names, the chain it is the reference of, and the blessing behind it: when,
+  under which key, with what note, and for a promote the appraisal it rests
+  on;
+- **that the two were what the CVM compared**: the golden inside the
+  appraisal's archived request, which the appraisal's signature covers, is
+  that reference slot;
+- **for a view, every region and clause** on both sides, cut by the same
+  cutter the companions use (`region_cut`), and whether cutting again agrees
+  with the recorded verdict;
+- **for a view of a blessed file, the link an appraisal cannot make**: did
+  each code-generation run the same appraisal relies on read this same
+  region? The woven code is the promote's, and the contract is the blessed
+  one; this says the promote translated that contract.
+
+`--clause` prints one clause as each stored copy has it, `--out` writes both
+copies of each target as files, `--json` gives the whole audit to a program.
+The exit code is 0 when the evidence holds for every audited target: the
+record is consistent with it, nothing was refused, and each such link holds.
 
 ## 10. What is built
 
@@ -387,6 +401,9 @@ isolette with the real CVM:
   a contract; on the isolette, an edit to a neighbour's contract or to
   developer code leaves a component's judgment passing, and an edit to its
   own contract or inside a marker region is refused by clause;
+- **`audit`** (`cvm_ledger/audit.py`): from an appraisal to both copies of
+  every target and the blessing behind each reference, by region and clause
+  for a view, with the check that the promote read the same contract (§9);
 - a measurement archiving the specification and the root bindings it was
   concretized with, so that all of the above can be derived again anywhere.
 
@@ -397,15 +414,16 @@ What the tools do not do yet:
   "it is what this run's reports give" is asked by `promote --check`, on the
   host. An auditor cannot yet repeat that from the bundle alone, although the
   reports are in it.
-- **The third condition of the alignment judgment.** It anchors the contract
-  to the blessed model and the woven code to the promote. That the promote
-  translated that same contract is the in-sync comparison at region
-  granularity, and is not computed.
+- **The third condition of the alignment judgment is found by `audit`, not
+  recorded.** An appraisal anchors the contract to the blessed model and the
+  woven code to the promote. That the promote translated that same contract
+  is computed by the audit from stored bytes. It is not in any verdict, so
+  `--strict` does not see it; it belongs in `Complete`.
 - **A file that is both recorded and a view's parent is read twice** when a
   judgment names both (`VerusVerified` would); they could share one read.
 - **A protocol measures each target once**, not again after its commands.
-- Offline judgments other than `in-sync`, including `Complete`; the audit
-  command; per-party keys.
+- Offline judgments other than `in-sync`, including `Complete`; per-party
+  keys.
 
 ## 11. Open
 

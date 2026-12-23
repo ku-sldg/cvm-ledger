@@ -104,9 +104,10 @@ promote that advances on a clean exit and a conforming run, ungated by
 blessings; the offline in-sync comparison; views as judgment targets, with
 two region-aware companions in asp-libs, so that the alignment judgment of a
 component is about its contract and its woven code and names the clause
-that differs.
+that differs; and an audit that walks from any verdict to the bytes on both
+sides and the blessing behind the reference.
 
 Does not exist: the verification family's protocol (no Verus run here); the
-derive tool running inside the CVM; offline judgments including `Complete`; the audit
+derive tool running inside the CVM; offline judgments including `Complete`;
 command; per-party keys. The order of work is
 in [doc18_reply_notes.md](doc18_reply_notes.md).

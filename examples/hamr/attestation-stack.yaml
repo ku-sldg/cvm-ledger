@@ -41,6 +41,7 @@ artifacts:
   Primitive/asp.sig:                 {at: asp_bin:sig,                  measured-by: prov.asp}
   Primitive/asp.sig_appr:            {at: asp_bin:sig_appr,             measured-by: prov.asp}
   Primitive/evidence-tools:          {at: evidence_tools:.}             # not dispatched by the CVM; used by the ledger to summarize and type-check
+  Primitive/region_cut:              {at: asp_bin:region_cut}           # not dispatched by the CVM; the region cutter as a command, used by `audit`
 
 # Which primitive measures and judges each kind of artifact is in protocols.yaml,
 # blessed with the release's specification.

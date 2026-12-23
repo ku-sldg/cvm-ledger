@@ -11,7 +11,7 @@ is the short version. Everything runs on one machine against a file-backend
 ledger under `ledger/`, with the real CVM, the real ASPs and the real HAMR.
 
 ```bash
-./run.sh            # all nine scenes, from an empty ledger (about four minutes)
+./run.sh            # all ten scenes, from an empty ledger (about four minutes)
 ./run.sh 6          # one scene; the ledger and bids.txt persist between runs
 ```
 
@@ -107,7 +107,14 @@ well-formedness judgment has something to measure.
      never judged;
    - a line is added *inside* a marker region: refused with
      `RustImpl/ma.woven: … TIME TRIGGERED ENSURES: case REQ_MA_2 differs`.
-8. **Conformance, and what the ledger holds.** `conforms <bid>` checks a
+8. **Audit.** `audit <appraisal>` on three of scene 7's verdicts, reading the
+   ledger only. For the one that passed: both copies of each target by
+   bundle, slot and digest; the blessing behind each reference, with its
+   date, key and note; nine of nine clauses equal on each side; and `the
+   reference run of promote/hamr.codegen … read this same region`. For the
+   weakened clause and for the hand edit: which clause differs, and with
+   `--clause` the clause itself as judged and as referenced.
+9. **Conformance, and what the ledger holds.** `conforms <bid>` checks a
    stored run's archived term against its template and the reference run's
    instance file. A protocol directory with one path changed by hand is
    told apart before anything runs: `SysModel/Monitor.sysml: argument
@@ -115,9 +122,9 @@ well-formedness judgment has something to measure.
    reference rests on, and for the two judgments one line per chain their
    goldens came from: eighteen blessings for `ModelWellFormed`, five of them
    the stack's; four for `GenCodeAnchored`.
-9. **Cleanup.** The edit to `Regulate.sysml` is withdrawn from the working
-   tree. Code generation leaves about 25 tracked files of the models
-   repository rewritten, as a real promote does.
+10. **Cleanup.** The edit to `Regulate.sysml` is withdrawn from the working
+    tree. Code generation leaves about 25 tracked files of the models
+    repository rewritten, as a real promote does.
 
 ## What the run shows
 
@@ -138,6 +145,10 @@ well-formedness judgment has something to measure.
   inside a model file that holds three others, and HAMR's woven code inside
   a file the developer owns. An edit elsewhere in either file changes
   nothing; an edit in the region is refused, naming the clause.
+- **Every verdict can be walked back.** From an appraisal, the ledger alone
+  gives the bytes that were judged, the bytes they were judged against, who
+  blessed those and when, and for a contract whether the code generation
+  the verdict relies on translated that same contract.
 - **A stale file list is a nonconforming run.** The promote that was filled
   in before the reports existed is recorded and is not the reference.
 
@@ -146,8 +157,9 @@ well-formedness judgment has something to measure.
 - **The derive tool runs outside the CVM.** The promote records the
   instance file that is on disk; that it is what the run's reports give is
   checked on the host, by `promote --check`.
-- **The alignment judgment's third condition.** That the promote translated
-  the same contract the model now blesses is not computed.
+- **The alignment judgment's third condition is found, not recorded.**
+  `audit` computes whether the promote translated the contract the model now
+  blesses. No verdict carries it, so `--strict` does not see it.
 - **The verification family.** `VerusVerified` is declared; nothing runs
   Verus here. Tests, scaffolding and C code are listed in the instance file
   and no judgment reads them.
